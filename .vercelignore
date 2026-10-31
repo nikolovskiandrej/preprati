@@ -16,3 +16,7 @@ blob-report
 .agents
 .claude
 skills-lock.json
+# Large or local-only material that is not part of the app (a deploy once tried to upload 221 MB of videos)
+marketing
+/*.jpeg
+/*.jpg
