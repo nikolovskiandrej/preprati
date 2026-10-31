@@ -52,65 +52,69 @@ export function IntroSplash({ onComplete }: { onComplete: () => void }) {
       initial={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.32, ease } }}
       role="presentation"
+      data-testid="intro"
     >
       <span className="visually-hidden">{t('intro.label')}</span>
-      <m.span
-        className={styles.lockup}
-        layoutId="brand-lockup"
-        transition={{ type: 'spring', stiffness: 240, damping: 30 }}
-      >
-        <m.svg
-          viewBox={COMPACT_VIEWBOX}
-          className={styles.mark}
-          aria-hidden="true"
-          initial={{ scale: 0.86, rotate: -10 }}
-          animate={{ scale: 1, rotate: 0 }}
-          transition={{ type: 'spring', stiffness: 210, damping: 15, delay: 0.38 }}
-        >
-          <m.path
-            d={COMPACT_PLANE}
-            fill="none"
-            stroke="var(--tangerine)"
-            strokeWidth={COMPACT_PLANE_ROUNDING}
-            strokeLinejoin="round"
-            initial={{ pathLength: 0 }}
-            animate={{ pathLength: 1 }}
-            transition={{ duration: 0.42, ease }}
-          />
-          <m.path
-            d={COMPACT_PLANE}
-            fill="var(--tangerine)"
-            stroke="var(--tangerine)"
-            strokeWidth={COMPACT_PLANE_ROUNDING}
-            strokeLinejoin="round"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.2, delay: 0.36 }}
-          />
-          <m.path
-            d={COMPACT_TRAIL}
-            fill="none"
-            stroke="var(--tangerine)"
-            strokeWidth={COMPACT_STROKE}
-            strokeLinecap="round"
-            initial={{ pathLength: 0, opacity: 0 }}
-            animate={{ pathLength: 1, opacity: 1 }}
-            transition={{
-              pathLength: { duration: 0.5, ease, delay: 0.22 },
-              opacity: { duration: 0.1, delay: 0.22 },
-            }}
-          />
-        </m.svg>
+      <div className={styles.stage}>
         <m.span
-          className={styles.word}
-          initial={{ opacity: 0, x: -10, clipPath: 'inset(0 100% 0 0)' }}
-          animate={{ opacity: 1, x: 0, clipPath: 'inset(0 0% 0 0)' }}
-          transition={{ duration: 0.42, ease, delay: 0.58 }}
-          onAnimationComplete={() => setTimeout(onComplete, 220)}
+          className={styles.lockup}
+          data-testid="intro-lockup"
+          layoutId="brand-lockup"
+          transition={{ type: 'spring', stiffness: 240, damping: 30 }}
         >
-          <Wordmark height={52} className={styles.wordmark} />
+          <m.svg
+            viewBox={COMPACT_VIEWBOX}
+            className={styles.mark}
+            aria-hidden="true"
+            initial={{ scale: 0.86, rotate: -10 }}
+            animate={{ scale: 1, rotate: 0 }}
+            transition={{ type: 'spring', stiffness: 210, damping: 15, delay: 0.38 }}
+          >
+            <m.path
+              d={COMPACT_PLANE}
+              fill="none"
+              stroke="var(--tangerine)"
+              strokeWidth={COMPACT_PLANE_ROUNDING}
+              strokeLinejoin="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 0.42, ease }}
+            />
+            <m.path
+              d={COMPACT_PLANE}
+              fill="var(--tangerine)"
+              stroke="var(--tangerine)"
+              strokeWidth={COMPACT_PLANE_ROUNDING}
+              strokeLinejoin="round"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.2, delay: 0.36 }}
+            />
+            <m.path
+              d={COMPACT_TRAIL}
+              fill="none"
+              stroke="var(--tangerine)"
+              strokeWidth={COMPACT_STROKE}
+              strokeLinecap="round"
+              initial={{ pathLength: 0, opacity: 0 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{
+                pathLength: { duration: 0.5, ease, delay: 0.22 },
+                opacity: { duration: 0.1, delay: 0.22 },
+              }}
+            />
+          </m.svg>
+          <m.span
+            className={styles.word}
+            initial={{ opacity: 0, x: -10, clipPath: 'inset(0 100% 0 0)' }}
+            animate={{ opacity: 1, x: 0, clipPath: 'inset(0 0% 0 0)' }}
+            transition={{ duration: 0.42, ease, delay: 0.58 }}
+            onAnimationComplete={() => setTimeout(onComplete, 220)}
+          >
+            <Wordmark height={52} className={styles.wordmark} />
+          </m.span>
         </m.span>
-      </m.span>
+      </div>
     </m.div>
   );
 }

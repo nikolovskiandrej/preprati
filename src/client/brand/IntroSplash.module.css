@@ -1,10 +1,32 @@
+/*
+ * The splash lives in the document, not in a `position: fixed` layer. Phones
+ * (iOS WebKit above all) lay out fixed elements against a viewport that they
+ * adjust while their toolbars settle after a page opens, so a fixed overlay
+ * can paint lower than where it measures — and the header logo, which takes
+ * over from the measured box, then appears to jump. Absolute positioning in
+ * the document has one coordinate system for painting, measuring and the
+ * hand-over to the header.
+ */
 .overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 100;
+  background: var(--bg);
+  /* No scrolling away from the intro while it plays (it lasts about a second). */
+  touch-action: none;
+}
+
+/*
+ * The first screen, as it is when the page opens (browser bars shown). `svh`
+ * doesn't change while bars collapse or expand, so the lockup never moves;
+ * it is centered by CSS alone, from the first frame, without measuring.
+ */
+.stage {
   display: grid;
   place-items: center;
-  background: var(--bg);
+  width: 100%;
+  height: 100vh;
+  height: 100svh;
 }
 
 .lockup {

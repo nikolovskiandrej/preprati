@@ -29,6 +29,8 @@ body {
 }
 
 #root {
+  /* Positioned so the startup intro can cover the whole page in document coordinates. */
+  position: relative;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
