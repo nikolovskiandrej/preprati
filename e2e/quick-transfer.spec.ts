@@ -32,7 +32,7 @@ test.describe('Quick Transfer', () => {
     await expect(
       laptop.page.getByText(/Connected to .* Waiting|Waiting for files from/).first(),
     ).toBeVisible();
-    await expect(laptop.page.getByText(/Direct connection/)).toBeVisible();
+    await expect(laptop.page.locator('[data-route="direct"]')).toBeVisible();
 
     await phone.page.locator('input[type=file]').setInputFiles(files);
     await phone.page.getByRole('button', { name: 'Send 2 files' }).click();
@@ -99,9 +99,9 @@ test.describe('Quick Transfer', () => {
       for (const byte of bytes) binary += String.fromCharCode(byte);
       return btoa(binary);
     });
-    // …which decodes to the link of this very session.
+    // …which decodes to the link of this very session, with its stored copy in the fragment.
     const url = decodeQrPng(Buffer.from(pngBase64, 'base64'));
-    expect(url).toMatch(/\/j\/[A-Za-z0-9_-]{22}$/);
+    expect(url).toMatch(/\/j\/[A-Za-z0-9_-]{22}#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/);
     const copiedLink = await (async () => {
       await laptop.page.getByTestId('copy-link').click();
       return laptop.page.evaluate(() => navigator.clipboard.readText());

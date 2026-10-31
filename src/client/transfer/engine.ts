@@ -137,11 +137,19 @@ export interface EngineOptions {
 }
 
 const READ_BLOCK_BYTES = 1024 * 1024;
-const HIGH_WATER = 4 * 1024 * 1024;
-const LOW_WATER = 1024 * 1024;
+/*
+ * Flow control, measured in Chrome between two processes (e2e/bench and
+ * docs/PROTOCOL.md): a small send buffer (refilled at 256 KiB) keeps SCTP
+ * busy without bloating its queue, and acknowledgements travel at most every
+ * 500 ms or 8 MiB — frequent messages against the bulk direction (the old
+ * 200 ms / 2 MiB, with a 4 MiB buffer) made Chrome's SCTP stall for ~5 s at
+ * the start of every larger transfer (25 MB: 6.6 s → 1.7 s; 100 MB: 7.6 s → 3.0 s).
+ */
+const HIGH_WATER = 1024 * 1024;
+const LOW_WATER = 256 * 1024;
 const FOLD_BYTES = 8 * 1024 * 1024;
-const ACK_INTERVAL_MS = 200;
-const ACK_BYTES = 2 * 1024 * 1024;
+const ACK_INTERVAL_MS = 500;
+const ACK_BYTES = 8 * 1024 * 1024;
 const UI_INTERVAL_MS = 100;
 
 interface Outgoing {

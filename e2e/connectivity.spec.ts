@@ -51,7 +51,7 @@ test.describe('Connecting across networks', () => {
     await laptop.page.getByRole('button', { name: 'Allow' }).click(); // a code join, a real choice
 
     await expect(phone.page.getByText('Incoming files')).toBeVisible(RECOVERY);
-    await expect(laptop.page.getByText(/Direct connection/)).toBeVisible();
+    await expect(laptop.page.locator('[data-route="direct"]')).toBeVisible();
     await phone.page.getByRole('button', { name: 'Accept' }).click();
     await expect(phone.page.getByText(/1 file received from/)).toBeVisible();
     const saved = await captureDownload(phone.page, () =>
@@ -98,7 +98,7 @@ test.describe('Connecting across networks', () => {
 
     await phone.page.getByRole('button', { name: 'Try again' }).click();
     await expect(phone.page.getByText('Incoming files')).toBeVisible({ timeout: 30_000 });
-    await expect(laptop.page.getByText(/Direct connection/)).toBeVisible();
+    await expect(laptop.page.locator('[data-route="direct"]')).toBeVisible();
     await phone.page.getByRole('button', { name: 'Accept' }).click();
     await expect(phone.page.getByText(/1 file received from/)).toBeVisible();
 
@@ -119,6 +119,11 @@ test.describe('Connecting across networks', () => {
       await recordErrors(device.context);
     }
     const file = makeFile('holiday.mov', 2_500_000); // several 1 MiB chunks
+    let packagesCreated = 0;
+    laptop.page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/shares')
+        packagesCreated++;
+    });
 
     await laptop.page.goto('/send');
     await laptop.page.locator('input[type=file]').setInputFiles(file);
@@ -131,15 +136,18 @@ test.describe('Connecting across networks', () => {
     await phone.page.getByRole('button', { name: 'Accept' }).click();
     await expect(phone.page.getByText(/1 file received from/)).toBeVisible({ timeout: 60_000 });
     await expect(laptop.page.getByText(/Sent! 1 file delivered/)).toBeVisible();
-    await expect(laptop.page.getByText('Through preprati.', { exact: true })).toBeVisible();
+    await expect(laptop.page.locator('[data-route="server"]')).toBeVisible();
 
     const saved = await captureDownload(phone.page, () =>
       phone.page.getByRole('button', { name: /^Save: / }).click(),
     );
     expect(saved.name).toMatch(/holiday\.mov$/);
     expect(sha256(saved.bytes)).toBe(fileHash(file));
-    // The package was deleted as soon as the phone had it.
-    await expect.poll(() => storedPackageData(HTTP_STORAGE), { timeout: 10_000 }).toEqual([]);
+    // Relay mode sent the stored copy that was already uploading: one package in all, and it
+    // stays as the link (until it expires or the sender deletes it).
+    expect(packagesCreated).toBe(1);
+    await expect(laptop.page.getByText('File ready')).toBeVisible();
+    expect(storedPackageData(HTTP_STORAGE).length).toBeGreaterThan(0);
     expect(await errorsShown(laptop.page)).toEqual([]);
     expect(await errorsShown(phone.page)).toEqual([]);
 
@@ -163,7 +171,7 @@ test.describe('Connecting across networks', () => {
     const code = await pairingCode(laptop.page);
     await phone.page.goto(`/j/${code}`);
     await expect(phone.page.getByText(/Choose the files to send to/)).toBeVisible(RECOVERY);
-    await expect(phone.page.getByText('Through preprati.', { exact: true })).toBeVisible();
+    await expect(phone.page.locator('[data-route="server"]')).toBeVisible();
 
     const file = makeFile('scan.pdf', 400_000);
     await phone.page.locator('input[type=file]').setInputFiles(file);
@@ -182,11 +190,11 @@ test.describe('Connecting across networks', () => {
     await phone.context.close();
   });
 
-  test('a sender whose partner left can still send the same files as a share link', async ({
+  test('a sender whose partner left keeps a link that works later, with the sender gone', async ({
     browser,
   }) => {
     test.setTimeout(120_000);
-    const laptop = await newDevice(browser);
+    const laptop = await newDevice(browser, { permissions: ['clipboard-read', 'clipboard-write'] });
     const phone = await newDevice(browser);
     await blockAllConnections(laptop.context);
     await blockAllConnections(phone.context);
@@ -200,15 +208,24 @@ test.describe('Connecting across networks', () => {
     await expect(laptop.page.getByText(/Connecting to/)).toBeVisible();
 
     // The other device leaves before the files got there: the session waits for another
-    // device, and the files can go as a link that works later, on any network.
+    // device, and the link already works without this page.
     await phone.context.close();
     await expect(laptop.page.getByText(/left before anything was sent/)).toBeVisible(RECOVERY);
-    await laptop.page.getByRole('button', { name: 'Make a link that works later' }).click();
-    await expect(laptop.page).toHaveURL(/\/share$/);
-    await expect(laptop.page.getByText(/1 file selected/)).toBeVisible();
-    await expect(laptop.page.getByText('slides', { exact: false }).first()).toBeVisible();
-
-    expect(laptop.problems).toEqual([]);
+    await expect(laptop.page.getByText('File ready')).toBeVisible();
+    await laptop.page.getByTestId('copy-link').click();
+    const link = await laptop.page.evaluate(() => navigator.clipboard.readText());
     await laptop.context.close();
+
+    const later = await newDevice(browser, PHONE);
+    await later.page.goto(link);
+    await expect(later.page.getByRole('heading', { name: '1 file ready to download' })).toBeVisible(
+      { timeout: 30_000 },
+    );
+    const saved = await captureDownload(later.page, () =>
+      later.page.getByRole('button', { name: /^Download / }).click(),
+    );
+    expect(sha256(saved.bytes)).toBe(fileHash(file));
+    expect(later.problems).toEqual([]);
+    await later.context.close();
   });
 });

@@ -99,8 +99,9 @@ async function open(
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (sealed.byteLength < SHARE_CHUNK_OVERHEAD)
     throw new DecryptionError('Ciphertext is too short');
-  const iv = sealed.slice(0, SHARE_CHUNK_IV_BYTES);
-  const body = sealed.slice(SHARE_CHUNK_IV_BYTES);
+  // Views, not copies: Web Crypto reads them as they are.
+  const iv = sealed.subarray(0, SHARE_CHUNK_IV_BYTES) as Uint8Array<ArrayBuffer>;
+  const body = sealed.subarray(SHARE_CHUNK_IV_BYTES) as Uint8Array<ArrayBuffer>;
   try {
     const plaintext = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 },

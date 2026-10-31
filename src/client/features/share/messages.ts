@@ -58,6 +58,7 @@ export const RETRIEVER_MESSAGES: Record<RetrieverErrorCode, MessageKey> = {
   'invalid-key': 'errors.invalidKey',
   corrupted: 'errors.corrupted',
   'storage-unavailable': 'errors.storageUnavailable',
+  'not-ready': 'errors.notReady',
   network: 'errors.network',
   internal: 'errors.internal',
 };
@@ -67,6 +68,7 @@ export function isRetryable(code: RetrieverErrorCode): boolean {
   return (
     code === 'network' ||
     code === 'storage-unavailable' ||
+    code === 'not-ready' ||
     code === 'corrupted' ||
     code === 'internal'
   );

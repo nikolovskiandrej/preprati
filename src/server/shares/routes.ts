@@ -131,6 +131,14 @@ export function registerShareRoutes(app: FastifyInstance, deps: ShareRouteDeps):
   );
 
   app.get<{ Params: IdParams }>(
+    '/api/shares/:id/upload',
+    withService<IdParams>(async (service, request, reply) => {
+      const status = await service.uploadStatus(request.params.id, bearer(request));
+      return reply.header('Cache-Control', 'no-store').send(status);
+    }),
+  );
+
+  app.get<{ Params: IdParams }>(
     '/api/shares/:id/manifest',
     withService<IdParams>(async (service, request, reply) => {
       const { stream, size } = await service.openManifest(request.params.id);

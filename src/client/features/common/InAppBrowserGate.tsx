@@ -16,14 +16,31 @@ import { useToast } from '../../ui/Toast';
 import styles from './InAppBrowserGate.module.css';
 
 /** The in-app browser this page runs in (if any), and whether the person chose to stay. */
+const STAY_KEY = 'preprati.inAppStay';
+
 export function useInAppBrowserGate(): {
   browser: InAppBrowser | null;
   open: boolean;
   stay: () => void;
 } {
   const browser = useMemo(() => detectInAppBrowser(), []);
-  const [stayed, setStayed] = useState(false);
-  return { browser, open: !!browser && !stayed, stay: () => setStayed(true) };
+  // Remembered for this tab: a live link that moves on to its stored copy doesn't ask twice.
+  const [stayed, setStayed] = useState(() => {
+    try {
+      return sessionStorage.getItem(STAY_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const stay = () => {
+    try {
+      sessionStorage.setItem(STAY_KEY, '1');
+    } catch {
+      // Storage unavailable: remembered for this page only.
+    }
+    setStayed(true);
+  };
+  return { browser, open: !!browser && !stayed, stay };
 }
 
 export function InAppBrowserGate({

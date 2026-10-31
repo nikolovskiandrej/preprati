@@ -6,6 +6,7 @@
  * it first offers to continue in the phone's own browser, which can save
  * files; nothing is fetched until the person decides.
  */
+import { useEffect, useState } from 'react';
 import { Link } from 'wouter';
 import { useLocationHash, useNow, useOwnedStore } from '../app/hooks';
 import { InAppBrowserGate, useInAppBrowserGate } from '../features/common/InAppBrowserGate';
@@ -53,6 +54,42 @@ function SharedFiles({ id, inAppBrowser }: { id: string; inAppBrowser: boolean }
   const now = useNow(60_000);
 
   const phase = state?.phase ?? 'opening-share';
+  // The sender's upload hasn't finished: look again, less often the longer it takes.
+  const notReady = phase === 'failed' && state?.error === 'not-ready';
+  const [checks, setChecks] = useState(0);
+  // Re-checks pass through "opening" again; keep showing the wait instead of flickering.
+  const showWaiting =
+    notReady || (checks > 0 && (phase === 'opening-share' || phase === 'fetching-package'));
+  useEffect(() => {
+    if (!notReady || !retriever) return;
+    const timer = setTimeout(
+      () => {
+        setChecks((n) => n + 1);
+        void retriever.open();
+      },
+      Math.min(3_000 * 2 ** Math.floor(checks / 5), 15_000),
+    );
+    return () => clearTimeout(timer);
+  }, [notReady, retriever, checks]);
+
+  if (showWaiting) {
+    return (
+      <div className={styles.page}>
+        <section className={styles.sheet} aria-busy="true">
+          <p className={styles.eyebrow}>
+            <LockIcon size={18} />
+            <span>{t('recipient.eyebrow')}</span>
+          </p>
+          <h1 className={styles.title}>{t('recipient.notReadyTitle')}</h1>
+          <p className={styles.status} role="status">
+            <Spinner size={20} />
+            <span>{t('recipient.notReadyBody')}</span>
+          </p>
+          <p className={styles.privacy}>{t('recipient.notReadyHint')}</p>
+        </section>
+      </div>
+    );
+  }
 
   if (
     !retriever ||

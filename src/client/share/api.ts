@@ -9,6 +9,7 @@ import type {
   FinalizeShareResponse,
   ShareInfo,
   ShareOwnerStatus,
+  ShareUploadStatus,
 } from '../../shared/shareApi';
 import { apiJson, apiRequest, apiUpload, HttpError } from '../lib/http';
 
@@ -38,7 +39,7 @@ export function uploadChunk(
   id: string,
   token: string,
   index: number,
-  data: Uint8Array,
+  data: Blob | Uint8Array,
   options: { signal?: AbortSignal; onProgress?: (sent: number) => void; timeoutMs?: number },
 ) {
   return apiUpload(`/api/shares/${enc(id)}/chunks/${index}`, data, {
@@ -71,6 +72,15 @@ export function ownerStatus(
   return apiJson(`/api/shares/${enc(id)}/owner`, { headers: auth(token), signal });
 }
 
+/** What the server already holds of an unfinished upload (owner only; for resuming it). */
+export function getUploadStatus(
+  id: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<ShareUploadStatus> {
+  return apiJson(`/api/shares/${enc(id)}/upload`, { headers: auth(token), signal });
+}
+
 export function getShareInfo(id: string, signal?: AbortSignal): Promise<ShareInfo> {
   return apiJson(`/api/shares/${enc(id)}`, { signal });
 }
@@ -93,25 +103,27 @@ export async function getChunk(
   if (!response.body || !options.onProgress) return new Uint8Array(await response.arrayBuffer());
   const expected = Number(response.headers.get('Content-Length') ?? 0);
   const reader = response.body.getReader();
-  const parts: Uint8Array[] = [];
+  // The server always states the exact size, so the bytes go straight into one buffer.
+  let out = new Uint8Array(expected > 0 ? expected : 0);
   let received = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      parts.push(value);
+      if (received + value.byteLength > out.byteLength) {
+        if (expected > 0) throw new HttpError('network', 0, 'Download larger than announced');
+        const grown = new Uint8Array(Math.max(out.byteLength * 2, received + value.byteLength));
+        grown.set(out.subarray(0, received));
+        out = grown;
+      }
+      out.set(value, received);
       received += value.byteLength;
       options.onProgress(received);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(options.signal?.aborted ? 'aborted' : 'network', 0, 'Download interrupted');
   }
   if (expected && received !== expected) throw new HttpError('network', 0, 'Download incomplete');
-  const out = new Uint8Array(received);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.byteLength;
-  }
-  return out;
+  return received === out.byteLength ? out : out.slice(0, received);
 }

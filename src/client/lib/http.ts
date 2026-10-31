@@ -89,11 +89,13 @@ export async function apiJson<T>(path: string, options: RequestOptions = {}): Pr
 
 /**
  * Uploads binary data with XMLHttpRequest so we can report real upload
- * progress (fetch has no upload progress events).
+ * progress (fetch has no upload progress events). Send a Blob: Chrome copies
+ * a typed-array body on the page's main thread inside `send()` (~30 ms per
+ * 4 MiB, measured), a Blob costs ~2 ms to make and nothing to send.
  */
 export function apiUpload(
   path: string,
-  data: Uint8Array,
+  data: Blob | Uint8Array,
   options: {
     method?: string;
     headers?: Record<string, string>;
@@ -149,8 +151,7 @@ export function apiUpload(
       done();
       reject(new HttpError('aborted', 0, 'Request aborted'));
     };
-    // Encrypted chunks are always ArrayBuffer-backed views, which XHR sends as-is.
-    xhr.send(data as Uint8Array<ArrayBuffer>);
+    xhr.send(data instanceof Blob ? data : new Blob([data as Uint8Array<ArrayBuffer>]));
   });
 }
 

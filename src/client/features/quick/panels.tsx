@@ -17,26 +17,23 @@ import {
   ConnectionIcon,
   DownloadIcon,
   ErrorIcon,
-  LockIcon,
   QrIcon,
-  RelayIcon,
 } from '../../icons';
 import { hasUserActivation, saveFile, type SaveOutcome } from '../../lib/download';
 import { isPreviewableImage, uniqueNames } from '../../lib/files';
 import {
   formatBytes,
   formatCountdown,
+  formatDateTime,
   formatDuration,
   formatPercent,
   formatSpeed,
-  formatTtl,
 } from '../../lib/format';
 import type { RateEstimate } from '../../lib/rateMeter';
 import type { CandidateSummary, ConnectionDiagnostics } from '../../transfer/diagnostics';
 import type { ReceivedFile, TransferSnapshot } from '../../transfer/engine';
-import type { ConnectionRoute } from '../../transfer/peerLink';
-import type { QuickSessionInfo, QuickState } from '../../transfer/quickSession';
-import { relayLimitProblem } from '../../transfer/relay';
+import type { QuickSessionInfo } from '../../transfer/quickSession';
+import type { StoredCopyState } from '../../transfer/storedCopy';
 import { Button } from '../../ui/Button';
 import { FileListFrame, FileRow } from '../../ui/FileRow';
 import { ProgressBar } from '../../ui/ProgressBar';
@@ -48,18 +45,31 @@ import styles from './panels.module.css';
 
 const ease = [0.16, 1, 0.3, 1] as const;
 
-/** Charcoal container for everything "live". Children cross-fade when `stateKey` changes. */
+/**
+ * Charcoal container for everything "live". Children cross-fade when
+ * `stateKey` changes. How the files travel (`route`) and whether a failed
+ * attempt is being recovered from are never shown; they are exposed as
+ * `data-route` / `data-recovering` for diagnostics and tests.
+ */
 export function LivePanel({
   stateKey,
   children,
   className,
+  route,
+  recovering,
 }: {
   stateKey: string;
   children: ReactNode;
   className?: string;
+  route?: string | null;
+  recovering?: boolean;
 }) {
   return (
-    <section className={className ? `${styles.live} ${className}` : styles.live}>
+    <section
+      className={className ? `${styles.live} ${className}` : styles.live}
+      data-route={route ?? undefined}
+      data-recovering={recovering ? 'true' : undefined}
+    >
       <AnimatePresence mode="wait" initial={false}>
         <m.div
           key={stateKey}
@@ -118,14 +128,26 @@ export function PairingTicket({
   session,
   hostRole,
   reopened = false,
-  later,
+  status,
+  linkNote,
+  imageNote,
+  keepOpenNote,
+  showCode = true,
 }: {
   session: QuickSessionInfo;
   hostRole: TransferRole;
   /** The device that joined left before anything was sent; the link still works. */
   reopened?: boolean;
-  /** Below the ticket: a way to send the files as a link that works later. */
-  later?: ReactNode;
+  /** Above the code: how sending is going (the stored copy), when there is one. */
+  status?: ReactNode;
+  /** Under the link actions: what the link does (defaults to "works while this page is open"). */
+  linkNote?: string;
+  /** The short line under a saved QR image (defaults to "live session"). */
+  imageNote?: string;
+  /** The closing note (defaults to "keep this page open"). */
+  keepOpenNote?: string;
+  /** The pairing code, while the live session takes one. */
+  showCode?: boolean;
 }) {
   const { t } = useI18n();
   const now = useNow(1000);
@@ -135,6 +157,7 @@ export function PairingTicket({
 
   return (
     <div className={styles.pairing}>
+      {status}
       {reopened ? (
         <p className={`${styles.note} ${styles.reopened}`} role="status">
           {t('quick.reopened')}
@@ -143,21 +166,25 @@ export function PairingTicket({
       <div className={styles.ticket}>
         <QrCode value={session.link} label={t('qr.alt', { purpose: t('qr.purposeSession') })} />
       </div>
-      <div className={styles.codeBlock}>
-        <p className={styles.codeLabel}>{t('quick.codeLabel')}</p>
-        <p
-          className={styles.code}
-          data-testid="pairing-code"
-          aria-label={session.code.split('').join(' ')}
-        >
-          {code}
-        </p>
-        <p className={styles.countdown} role="timer" aria-live="off">
-          <ClockIcon size={16} />
-          <span>{t('quick.expiresIn', { time: formatCountdown(remaining) })}</span>
-        </p>
-      </div>
-      <p className={styles.help}>{t('quick.codeHelp', { host })}</p>
+      {showCode ? (
+        <div className={styles.codeBlock}>
+          <p className={styles.codeLabel}>{t('quick.codeLabel')}</p>
+          <p
+            className={styles.code}
+            data-testid="pairing-code"
+            aria-label={session.code.split('').join(' ')}
+          >
+            {code}
+          </p>
+          <p className={styles.countdown} role="timer" aria-live="off">
+            <ClockIcon size={16} />
+            <span>{t('quick.expiresIn', { time: formatCountdown(remaining) })}</span>
+          </p>
+        </div>
+      ) : null}
+      <p className={styles.help}>
+        {showCode ? t('quick.codeHelp', { host }) : t('quick.linkHelp')}
+      </p>
       <QrActions
         url={session.link}
         fileName="preprati-session-qr.png"
@@ -165,18 +192,103 @@ export function PairingTicket({
           url: session.link,
           title:
             hostRole === 'receiver' ? t('qr.sessionImageTitleSend') : t('qr.sessionImageTitle'),
-          subtitle: t('qr.sessionImageNote'),
+          subtitle: imageNote ?? t('qr.sessionImageNote'),
         }}
         shareTitle="preprati."
         shareText={
           hostRole === 'receiver' ? t('qr.sessionImageTitleSend') : t('qr.sessionImageTitle')
         }
-        linkNote={t('quick.linkNote')}
+        linkNote={linkNote ?? t('quick.linkNote')}
       />
-      <p className={styles.note}>{t('quick.keepOpen')}</p>
-      {later}
+      <p className={styles.note}>{keepOpenNote ?? t('quick.keepOpen')}</p>
     </div>
   );
+}
+
+/**
+ * How sending is going for the stored copy — the upload that makes the link
+ * work after this device has gone. One line and one progress bar while it
+ * uploads; "ready" (and until when) once the server verified it.
+ */
+export function StoredCopyStatus({
+  copy,
+  fileCount,
+  onDelete,
+}: {
+  copy: StoredCopyState;
+  fileCount: number;
+  onDelete: () => void;
+}) {
+  const { t, locale } = useI18n();
+  if (copy.phase === 'ready' && copy.expiresAt) {
+    return (
+      <div className={styles.copy} role="status" data-testid="copy-status">
+        <div className={styles.copyHead}>
+          <m.span
+            className={`${styles.statusIcon} ${styles.success}`}
+            aria-hidden="true"
+            initial={{ scale: 0.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+          >
+            <CheckCircleIcon size={24} />
+          </m.span>
+          <div>
+            <p className={styles.statusTitle}>{t('quick.copyReady', { count: fileCount })}</p>
+            <p className={styles.statusDetail}>
+              {t('quick.copyReadyHint', { date: formatDateTime(copy.expiresAt, locale) })}
+            </p>
+          </div>
+        </div>
+        <button type="button" className={styles.textButton} onClick={onDelete}>
+          {t('quick.copyDelete')}
+        </button>
+      </div>
+    );
+  }
+  if (copy.phase === 'creating' || copy.phase === 'uploading' || copy.phase === 'finalizing') {
+    const fraction = copy.totalBytes === 0 ? 1 : copy.uploadedBytes / copy.totalBytes;
+    // 100 % only once the server has verified everything.
+    const shown = copy.phase === 'finalizing' ? fraction : Math.min(fraction, 0.99);
+    const percent = formatPercent(shown, locale);
+    return (
+      <div className={styles.copy} role="status" data-testid="copy-status">
+        <div className={styles.transferHead}>
+          <p className={styles.statusTitle}>{t('quick.copySending', { count: fileCount })}</p>
+          <p className={styles.copyPercent} aria-hidden="true">
+            {percent}
+          </p>
+        </div>
+        <ProgressBar
+          value={shown}
+          label={t('quick.copySending', { count: fileCount })}
+          valueText={percent}
+          tone="inverse"
+          size="sm"
+        />
+        <p className={styles.metrics}>
+          <span>
+            {t('quick.progress', {
+              done: formatBytes(copy.uploadedBytes, locale),
+              total: formatBytes(copy.totalBytes, locale),
+            })}
+          </span>
+          {copy.waitingForNetwork ? (
+            <span>{t('quick.copyWaiting')}</span>
+          ) : copy.rate?.bytesPerSecond && copy.rate.etaSeconds !== null ? (
+            <span>
+              {t('quick.speed', {
+                speed: formatSpeed(copy.rate.bytesPerSecond, locale),
+                eta: formatDuration(copy.rate.etaSeconds, locale),
+              })}
+            </span>
+          ) : null}
+        </p>
+        <p className={styles.note}>{t('quick.copySendingHint')}</p>
+      </div>
+    );
+  }
+  return null;
 }
 
 export function ApprovalPrompt({
@@ -214,79 +326,18 @@ export function ApprovalPrompt({
 }
 
 /**
- * "Connecting…", turning into a patience note when it takes a while (other
- * networks, retries) — and offering `slowAction` then, if given. `viaServer`:
- * relay mode is being set up instead of a direct connection. `recovering`: a
- * direct attempt failed and the app is connecting another way on its own.
- * `autoFallback`: if the direct attempt fails, that will happen by itself.
+ * "Connecting…" — one steady message. Which way the devices end up connected
+ * (directly, through a relay, or through the stored copy) is decided in the
+ * background and never narrated here.
  */
-export function ConnectingStatus({
-  device,
-  viaServer = false,
-  recovering = false,
-  autoFallback = false,
-  slowAction,
-}: {
-  device: string;
-  viaServer?: boolean;
-  recovering?: boolean;
-  autoFallback?: boolean;
-  slowAction?: ReactNode;
-}) {
+export function ConnectingStatus({ device }: { device: string }) {
   const { t } = useI18n();
-  const [since] = useState(() => Date.now());
-  const now = useNow(1000);
-  const slow = now - since > 8_000;
-  if (viaServer)
-    return (
-      <StatusBlock
-        busy
-        title={t('quick.connectingServer', { device })}
-        detail={
-          recovering ? t('quick.connectingServerRecovering') : t('quick.connectingServerHint')
-        }
-      />
-    );
-  const detail = recovering
-    ? t('quick.connectingRecovering')
-    : !slow
-      ? t('quick.connectingHint')
-      : autoFallback
-        ? t('quick.connectingSlowAuto')
-        : t('quick.connectingSlow');
   return (
-    <StatusBlock busy title={t('quick.connecting', { device })} detail={detail}>
-      {slow && !recovering && slowAction ? (
-        <div className={styles.buttons}>{slowAction}</div>
-      ) : null}
-    </StatusBlock>
-  );
-}
-
-/**
- * Under "Send through preprati.": what happens to the files (or, when the
- * selection is over the limits, why the option is missing).
- */
-export function RelayNote({
-  device,
-  relay,
-  files,
-}: {
-  device: string;
-  relay: NonNullable<QuickState['relay']>;
-  files: readonly File[];
-}) {
-  const { t, locale } = useI18n();
-  const tooLarge = relayLimitProblem(files, relay.limits) !== null;
-  return (
-    <p className={`${styles.note} ${styles.relayNote}`}>
-      <LockIcon size={16} />
-      <span>
-        {tooLarge
-          ? t('quick.relayTooLarge', { size: formatBytes(relay.limits.maxPackageBytes, locale) })
-          : t('quick.relayNote', { device, time: formatTtl(relay.ttlSeconds, locale) })}
-      </span>
-    </p>
+    <StatusBlock
+      busy
+      title={t('quick.connecting', { device })}
+      detail={t('quick.connectingHint')}
+    />
   );
 }
 
@@ -360,24 +411,6 @@ export function ConnectionDetails({ diagnostics }: { diagnostics: ConnectionDiag
   );
 }
 
-export function ConnectionBadge({ route }: { route: ConnectionRoute | null }) {
-  const { t } = useI18n();
-  if (!route || route === 'unknown') return null;
-  const [Icon, label, hint] =
-    route === 'server'
-      ? [LockIcon, t('quick.routeServer'), t('quick.routeServerHint')]
-      : route === 'relay'
-        ? [RelayIcon, t('quick.routeRelay'), t('quick.routeRelayHint')]
-        : [ConnectionIcon, t('quick.routeDirect'), t('quick.routeDirectHint')];
-  return (
-    <p className={styles.badge} title={hint}>
-      <Icon size={16} />
-      <span>{label}</span>
-      <span className="visually-hidden">. {hint}</span>
-    </p>
-  );
-}
-
 export function TransferProgress({
   transfer,
   rate,
@@ -390,24 +423,19 @@ export function TransferProgress({
   onCancel: () => void;
 }) {
   const { t, locale } = useI18n();
-  const fraction = transfer.totalBytes === 0 ? 1 : transfer.transferredBytes / transfer.totalBytes;
-  const done = formatBytes(transfer.transferredBytes, locale);
+  // Relay mode moves the files in two legs (stored, then downloaded). They show as one
+  // progress — the first half is the files reaching storage, the second the other device
+  // getting them — so the bar never starts over.
+  const leg = transfer.totalBytes === 0 ? 1 : transfer.transferredBytes / transfer.totalBytes;
+  const fraction =
+    transfer.stage === 'upload' ? leg / 2 : transfer.stage === 'download' ? 0.5 + leg / 2 : leg;
   const total = formatBytes(transfer.totalBytes, locale);
+  const done = formatBytes(transfer.totalBytes * fraction, locale);
   const percent = formatPercent(fraction, locale);
   const outgoing = transfer.direction === 'outgoing';
-  // Relay mode moves the files in two legs: the sender uploads, then the receiver downloads.
-  const title =
-    transfer.stage === 'upload'
-      ? outgoing
-        ? t('quick.relayUploading', { device })
-        : t('quick.relayPeerUploading', { device })
-      : transfer.stage === 'download'
-        ? outgoing
-          ? t('quick.relayPeerDownloading', { device })
-          : t('quick.relayDownloading', { device })
-        : outgoing
-          ? t('quick.sending', { device })
-          : t('quick.receiving', { device });
+  const title = outgoing ? t('quick.sending', { device }) : t('quick.receiving', { device });
+  // The rate covers the current leg; only the last leg's estimate says when it ends.
+  const showRate = transfer.stage !== 'upload';
 
   return (
     <div className={styles.transfer}>
@@ -426,7 +454,7 @@ export function TransferProgress({
       />
       <p className={styles.metrics}>
         <span>{t('quick.progress', { done, total })}</span>
-        {rate?.bytesPerSecond && rate.etaSeconds !== null ? (
+        {showRate && rate?.bytesPerSecond && rate.etaSeconds !== null ? (
           <span>
             {t('quick.speed', {
               speed: formatSpeed(rate.bytesPerSecond, locale),
@@ -546,7 +574,7 @@ export function QuickError({
   /** The other device's name, for messages that mention it. */
   device: string;
   actions: ReactNode;
-  /** Shown under the buttons (e.g. what "Send through preprati." does). */
+  /** Shown under the buttons (e.g. how the stored copy is doing). */
   note?: ReactNode;
 }) {
   const { t } = useI18n();

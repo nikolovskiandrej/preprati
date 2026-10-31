@@ -43,7 +43,7 @@ test.describe('Quick Transfer over HTTP signaling', () => {
     const code = await pairingCode(laptop.page);
     await phone.page.goto(`/j/${code}`);
     await expect(phone.page.getByText(/Choose the files to send to/)).toBeVisible();
-    await expect(laptop.page.getByText(/Direct connection/)).toBeVisible();
+    await expect(laptop.page.locator('[data-route="direct"]')).toBeVisible();
 
     await phone.page.locator('input[type=file]').setInputFiles(files);
     await phone.page.getByRole('button', { name: 'Send 2 files' }).click();

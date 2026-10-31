@@ -79,7 +79,7 @@ The **host** always creates the WebRTC offer; the guest answers. Remote ICE cand
 
 - **Attempts.** Every description and candidate carries `attempt` (absent = 0). Attempt n+1 runs over the same session, with a fresh `RTCPeerConnection` on both sides and no new code. The host starts it directly; a guest sends `{kind:"retry",attempt:n+1}` and the host answers with a new offer. Signals from an older attempt are dropped, and candidates that overtake their offer wait for it. At most `MAX_CONNECTION_ATTEMPTS` (6) attempts per session, automatic ones included.
 - **Failure.** An attempt fails when ICE fails, nothing opens within 30 s, or the data channel opens but the other side's `hello` doesn't arrive within 15 s. The failure is classified from the candidates each side gathered (no STUN configured · nothing from the other device · both on one network, i.e. the same public address · no public address here · none there · both public but incompatible, e.g. a strict NAT).
-- **Automatic recovery.** Nobody has to press anything after a failed attempt. The **sending** device decides the next step: relay mode (§3) when the server stores packages and the chosen files fit its limits — no direct path is likely to appear by itself — otherwise one automatic attempt n+1 (after 1 s). The **receiving** device closes its side, tells the sender `{kind:"attempt-failed",attempt:n}` (a browser can keep checking for up to 30 s; the sender then moves on at once), and waits up to 30 s for the sender's relay proposal or new attempt. When the sender has nothing left to try, it shows the failure and sends `{kind:"gave-up",attempt}`, so the receiver explains it at the same moment instead of waiting. Only then does **Try again** appear (on either device), which starts attempt n+1 and the automatic steps afresh.
+- **Automatic recovery.** Nobody has to press anything after a failed attempt. The **sending** device decides the next step: relay mode (§3) when the server stores packages and the chosen files fit its limits — no direct path is likely to appear by itself — otherwise one automatic attempt n+1 (after 1 s). A sending host with a stored copy doesn't wait for the failure: after 6 s without an open data channel it proposes relay mode. The **receiving** device closes its side, tells the sender `{kind:"attempt-failed",attempt:n}` (a browser can keep checking for up to 30 s; the sender then moves on at once), and waits up to 30 s for the sender's relay proposal or new attempt. When the sender has nothing left to try, it shows the failure and sends `{kind:"gave-up",attempt}`, so the receiver explains it at the same moment instead of waiting. Only then does **Try again** appear (on either device), which starts attempt n+1 and the automatic steps afresh.
 - **Repairs.** Once the data channel has opened, ICE `disconnected` (for 2.5 s) or `failed` makes the host send an ICE-restart offer (`iceRestart: true`) on the same connection; the guest answers it. The DTLS/SCTP association and the data channel stay open, so a transfer continues after a network change. At most two restarts per drop, within 45 s; after that the connection counts as lost. A page that returns to the foreground repairs a dropped path at once (one more restart is allowed).
 - **Signaling after connecting.** A working direct connection doesn't need signaling. `peer-left` with reason `gone` only closes signaling; the data channel reports a real departure (`bye`, channel close, ICE failing for good). `peer-left` with reason `left` ends the session right away.
 
@@ -98,7 +98,7 @@ One reliable, ordered `RTCDataChannel`. Two frame kinds:
 | `accept` / `reject` | receiver → sender | `id`                                                                                                                 |
 | `file-end`          | sender → receiver | `id`, `index`, `size` — after the last chunk of each file                                                            |
 | `done`              | sender → receiver | `id` — after the last `file-end`                                                                                     |
-| `progress`          | receiver → sender | `id`, `bytes` — cumulative bytes received (every ≥200 ms or 2 MiB)                                                   |
+| `progress`          | receiver → sender | `id`, `bytes` — cumulative bytes received (at most every 500 ms or 8 MiB)                                            |
 | `complete`          | receiver → sender | `id` — everything received and verified                                                                              |
 | `cancel`            | both              | `id`, `reason` (`user` \| `error`)                                                                                   |
 | `bye`               | both              | leaving on purpose (so the other side can say "ended" instead of "lost")                                             |
@@ -135,7 +135,8 @@ sender                                receiver
 
 - Max frame: 64 KiB, or less if the peer or the SCTP association (`pc.sctp.maxMessageSize`) says so.
 - Files are read in 1 MiB blocks with one block of read-ahead.
-- The sender pauses whenever `bufferedAmount` exceeds 4 MiB and resumes at `bufferedamountlow` (threshold 1 MiB), with a polling fallback.
+- The sender pauses whenever `bufferedAmount` exceeds 1 MiB and resumes at `bufferedamountlow` (threshold 256 KiB), with a polling fallback.
+- Acknowledgements (`progress`) are sparse on purpose. Measured in Chrome between two processes, frequent messages against the bulk direction (every 200 ms / 2 MiB, with a 4 MiB send buffer) made SCTP stall for ~5 s at the start of every larger transfer; with 500 ms / 8 MiB and a 1 MiB buffer, 25 MB went from 6.6 s to 1.7 s and 100 MB from 7.6 s to 3.0 s (medians; `e2e/bench`, `docs/PERFORMANCE.md`).
 - Sender progress shows bytes **acknowledged by the receiver**, not bytes queued locally.
 - The receiver folds chunks into `Blob`s every 8 MiB, so large files are handed to the browser's blob storage instead of piling up as JavaScript arrays. Blobs use `application/octet-stream`, never the peer-supplied MIME type.
 - A dropped network path is repaired underneath the data channel (ICE restart, see [Connection attempts and repairs](#connection-attempts-and-repairs)), so the transfer simply continues. Not implemented: resuming after the connection is lost for good; that fails the transfer cleanly and discards partial data.
@@ -144,7 +145,7 @@ sender                                receiver
 
 ## 3. Relay mode
 
-When a direct attempt fails, the sending device switches the session to relay mode on its own, if the server stores packages and the chosen files fit its limits (see [Automatic recovery](#connection-attempts-and-repairs)); while a direct attempt drags on, the sender may also choose it ("Send through preprati. instead"). Files then travel as a share package (§4) instead of over a data channel; the session, pairing and interface stay the same, and nothing is uploaded before the receiver accepts the offer. Code: `src/client/transfer/relay.ts`, `relayCrypto.ts`, `relayStorage.ts`.
+When a direct attempt fails, the sending device switches the session to relay mode on its own, if the server stores packages and the chosen files fit its limits (see [Automatic recovery](#connection-attempts-and-repairs)); a sending host with a stored copy (§5) switches after 6 s without an open connection. Files then travel as a share package (§4) instead of over a data channel; the session, pairing and interface stay the same. Without a stored copy, nothing is uploaded before the receiver accepts the offer. Code: `src/client/transfer/relay.ts`, `relayCrypto.ts`, `relayStorage.ts`.
 
 ### Key agreement (signaling payloads)
 
@@ -169,6 +170,8 @@ Each control message is JSON, sealed with the message key and sent as `{kind:"re
 
 `offer → accept → (sender uploads the package; progress…) → ready → (receiver downloads and verifies it; progress…) → complete → sender deletes the package`. The receiver checks that the package holds exactly the offered files (count and sizes); anything else fails the transfer as a protocol error. Leaving the session ends relay mode (the other device sees `peer-left`). A package whose deletion never happens expires with the share lifetime.
 
+**With a stored copy** (a sending host, see §5): the "upload" is the stored copy that has been uploading since the files were chosen — relay mode waits for it to be verified (its progress is the upload progress) and sends its id and key in `ready`; nothing is uploaded twice. After `complete` it is _not_ deleted: it is the link's copy and stays until it expires or the sender deletes it. Such a sender also doesn't wait for a direct attempt to fail (~17 s on a strict NAT): if the attempt hasn't opened after 6 s, it proposes relay mode itself.
+
 ---
 
 ## 4. Share package format, version 1
@@ -188,7 +191,7 @@ Share link: `https://<host>/s/<share id>#<secret>`. The fragment is never sent i
 
 All files are concatenated into one plaintext stream (file 1, file 2, …) and cut into fixed-size chunks of `chunkBytes` (server setting `SHARE_CHUNK_SIZE`, default 4 MiB). The server therefore learns only the total size, not the number or sizes of files.
 
-Each chunk `i` of `n` is sealed independently:
+Each chunk `i` of `n` is sealed independently (on upload, in order by one reader, then by up to 4 parallel workers; retries resend the same sealed bytes):
 
 ```
 chunk_i = IV(12 random bytes) ‖ AES-256-GCM(content, IV, plaintext_i, AAD = "preprati/v1/chunk/<i>/<n>") ‖ tag(16)
@@ -205,32 +208,46 @@ Binding the index and the total count into the AAD makes reordering, substitutio
   "chunkCount": 3,
   "totalBytes": 9000000,
   "createdAt": 1791744759225,
-  "files": [{ "name": "report.pdf", "type": "application/pdf", "size": 8000000, "lastModified": 0, "offset": 0 }, …]
+  "files": [{ "name": "report.pdf", "type": "application/pdf", "size": 8000000, "lastModified": 0, "offset": 0, "sha256": "9f86d0…" }, …]
 }
 ```
 
 Sealed with the manifest key and AAD `"preprati/v1/manifest"`, after padding the JSON with spaces to a 512-byte boundary. On decryption the client checks contiguous offsets, the size sum, `chunkCount = ceil(totalBytes / chunkBytes)` and agreement with the server's `chunkCount`/`cipherBytes`. Every downloaded chunk must authenticate and have exactly the expected plaintext length. A file is handed to the browser only after all of its chunks passed.
 
+`sha256` (hex, optional — packages from before it have none) is each file's SHA-256 over its plaintext. The sender computes it while reading the files for upload (incrementally, in order — Web Crypto can only hash whole buffers), so the manifest is uploaded **last**, after every chunk; its encrypted size is declared up front with placeholder digests of the same length. The recipient hashes each file while reassembling it and refuses it (`corrupted`, nothing saved) when the digest differs — a check of the reconstruction itself, on top of each chunk's AES-GCM authentication.
+
+### Resuming an upload
+
+Chunk `PUT`s are idempotent and nothing is readable before `finalize`, so an interrupted upload continues: a request that fails for a reason that can pass (network, timeout, 5xx, 429) is retried — after waiting for the browser's `online` event when it is offline — with backoff (≤ 15 s) until the upload deadline. A page that was closed continues from its handle (id, owner token, key, `createdAt`), kept in `localStorage` while unfinished: `GET /api/shares/:id/upload` says which chunks the server holds, the files (chosen again, matched by name, size and date) are read once more to recompute the checksums, and only the missing chunks are uploaded before the manifest and `finalize`.
+
 ---
 
-## 5. HTTP API
+## 5. Stored copy (Quick Transfer links)
+
+A sending host stores the chosen files as a share package (§4) as soon as they are chosen, and its link carries the package: `https://host/j/<session id>#<package id>.<key>`. The fragment never reaches a server. Tracking parameters an app appends after the fragment (`#…?igsh=…`) are ignored.
+
+- **Sender:** `creating → uploading → finalizing → ready` (or `unavailable` — over the limits or no storage — and `failed`). Only `ready` (after `finalize`) says the sender may close the page or switch the phone off. A direct transfer pauses the upload (between chunks) while it runs; the upload resumes afterwards, so the link keeps working. Choosing other files starts a new package; an unfinished one is deleted, a finished one stays until it expires (deletable under Share Files).
+- **Recipient** (`/j/…#<ref>`): joins the live session as before. When the live session can't bring the files — it is gone, expired or failed, the link is open elsewhere, or nothing has connected after 12 s while the copy is ready — the page continues at `/s/<package id>#<key>` (the Share Files page). A copy that isn't finished yet shows "Almost there" and checks again every 3–15 s.
+
+## 6. HTTP API
 
 All responses are JSON unless noted, with `Cache-Control: no-store`. Errors: `{ "error": { "code", "message", "retryAfterSeconds?" } }`.
 
-| Method & path                       | Auth  | Description                                                                                                                                                             |
-| ----------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/config`                   | —     | Public runtime config: limits, TTLs, whether sharing is available (and why not), attribution URL.                                                                       |
-| `GET /api/health`                   | —     | `{status, signaling, share}`; 503 when storage is unhealthy.                                                                                                            |
-| `POST /api/shares`                  | —     | Reserve a package: `{chunkBytes, chunkCount, cipherBytes, manifestBytes}` → `201 {id, ownerToken, uploadDeadline}`. Checks layout, size, quota and active-share limits. |
-| `PUT /api/shares/:id/manifest`      | owner | Encrypted manifest (`application/octet-stream`, exact declared size).                                                                                                   |
-| `PUT /api/shares/:id/chunks/:index` | owner | Encrypted chunk (exact expected size). Idempotent.                                                                                                                      |
-| `POST /api/shares/:id/finalize`     | owner | Verifies every object is present and correctly sized, then starts the TTL → `{id, expiresAt}`.                                                                          |
-| `GET /api/shares/:id`               | —     | `{id, formatVersion, expiresAt, chunkBytes, chunkCount, cipherBytes, manifestBytes}`; `404` unknown/incomplete, `410` with `expired`/`deleted`.                         |
-| `GET /api/shares/:id/manifest`      | —     | Encrypted manifest bytes (counts as an access).                                                                                                                         |
-| `GET /api/shares/:id/chunks/:index` | —     | Encrypted chunk bytes.                                                                                                                                                  |
-| `GET /api/shares/:id/owner`         | owner | `{status, expiresAt, accessCount}`.                                                                                                                                     |
-| `DELETE /api/shares/:id`            | owner | Deletes data immediately (idempotent).                                                                                                                                  |
-| `GET /api/cron/cleanup`             | cron  | Runs reconcile + cleanup now (`Authorization: Bearer $CRON_SECRET`; 401 when unset or wrong). Used by Vercel Cron.                                                      |
+| Method & path                       | Auth  | Description                                                                                                                                                                                                  |
+| ----------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/config`                   | —     | Public runtime config: limits, TTLs, whether sharing is available (and why not), attribution URL.                                                                                                            |
+| `GET /api/health`                   | —     | `{status, signaling, share}`; 503 when storage is unhealthy.                                                                                                                                                 |
+| `POST /api/shares`                  | —     | Reserve a package: `{chunkBytes, chunkCount, cipherBytes, manifestBytes}` → `201 {id, ownerToken, uploadDeadline}`. Checks layout, size, quota and active-share limits.                                      |
+| `PUT /api/shares/:id/manifest`      | owner | Encrypted manifest (`application/octet-stream`, exact declared size).                                                                                                                                        |
+| `PUT /api/shares/:id/chunks/:index` | owner | Encrypted chunk (exact expected size). Idempotent.                                                                                                                                                           |
+| `POST /api/shares/:id/finalize`     | owner | Verifies every object is present and correctly sized, then starts the TTL → `{id, expiresAt}`.                                                                                                               |
+| `GET /api/shares/:id`               | —     | `{id, formatVersion, expiresAt, chunkBytes, chunkCount, cipherBytes, manifestBytes}`; `409 upload-incomplete` while still uploading ("not yet"), `404` unknown or abandoned, `410` with `expired`/`deleted`. |
+| `GET /api/shares/:id/upload`        | owner | `{status, chunkCount, received, missing[], manifest, uploadDeadline, expiresAt}` — for resuming. One storage listing per call (counted against a metered store's write budget).                              |
+| `GET /api/shares/:id/manifest`      | —     | Encrypted manifest bytes (counts as an access). `409` while uploading.                                                                                                                                       |
+| `GET /api/shares/:id/chunks/:index` | —     | Encrypted chunk bytes.                                                                                                                                                                                       |
+| `GET /api/shares/:id/owner`         | owner | `{status, expiresAt, accessCount}`.                                                                                                                                                                          |
+| `DELETE /api/shares/:id`            | owner | Deletes data immediately (idempotent).                                                                                                                                                                       |
+| `GET /api/cron/cleanup`             | cron  | Runs reconcile + cleanup now (`Authorization: Bearer $CRON_SECRET`; 401 when unset or wrong). Used by Vercel Cron.                                                                                           |
 
 `owner` = `Authorization: Bearer <ownerToken>`; the server stores only its SHA-256 hash and compares in constant time.
 

@@ -16,6 +16,7 @@ import { fileKind, sanitizeFileName, uniqueNames, type FileKind } from '../lib/f
 import { HttpError, withRetry } from '../lib/http';
 import { hasUserActivation, saveFile, type SaveOutcome } from '../lib/download';
 import { getChunk, getManifest, getShareInfo } from './api';
+import { startPackageHasher } from './fileHashes';
 import {
   decodeShareSecret,
   decryptChunk,
@@ -43,6 +44,8 @@ export type RetrieverErrorCode =
   | 'invalid-key'
   | 'corrupted'
   | 'storage-unavailable'
+  /** The sender's upload hasn't finished (yet): nothing can be read before it has. */
+  | 'not-ready'
   | 'network'
   | 'internal';
 
@@ -324,6 +327,10 @@ export class ShareRetriever {
     if (!range) return new Blob([], { type: 'application/octet-stream' });
 
     const blobs: Blob[] = [];
+    // The sender's checksum of this file, verified over the reassembled bytes (off the main
+    // thread for larger files).
+    const hash = entry.sha256 ? await startPackageHasher([{ offset: 0, size: entry.size }]) : null;
+    let hashed = 0;
     let parts: Uint8Array<ArrayBuffer>[] = [];
     let partBytes = 0;
     let written = 0;
@@ -349,28 +356,40 @@ export class ShareRetriever {
     let cursor = 0;
     while (cursor < Math.min(CHUNK_CONCURRENCY, indices.length)) launch(indices[cursor++]!);
 
-    for (const k of indices) {
-      const plain = await pending.get(k)!;
-      pending.delete(k);
-      inFlightBytes.delete(k);
-      if (cursor < indices.length) launch(indices[cursor++]!);
+    try {
+      for (const k of indices) {
+        const plain = await pending.get(k)!;
+        pending.delete(k);
+        inFlightBytes.delete(k);
+        if (cursor < indices.length) launch(indices[cursor++]!);
 
-      const chunkStart = k * manifest.chunkBytes;
-      const from = Math.max(entry.offset, chunkStart) - chunkStart;
-      const to = Math.min(entry.offset + entry.size, chunkStart + plain.byteLength) - chunkStart;
-      const slice = plain.subarray(from, to);
-      parts.push(slice);
-      partBytes += slice.byteLength;
-      written += slice.byteLength;
-      if (partBytes >= FOLD_BYTES) {
-        blobs.push(new Blob(parts));
-        parts = [];
-        partBytes = 0;
+        const chunkStart = k * manifest.chunkBytes;
+        const from = Math.max(entry.offset, chunkStart) - chunkStart;
+        const to = Math.min(entry.offset + entry.size, chunkStart + plain.byteLength) - chunkStart;
+        const slice = plain.subarray(from, to);
+        if (hash) {
+          await hash.update(hashed, slice);
+          hashed += slice.byteLength;
+        }
+        parts.push(slice);
+        partBytes += slice.byteLength;
+        written += slice.byteLength;
+        if (partBytes >= FOLD_BYTES) {
+          blobs.push(new Blob(parts));
+          parts = [];
+          partBytes = 0;
+        }
+        reportProgress();
       }
-      reportProgress();
+      if (parts.length) blobs.push(new Blob(parts));
+      if (written !== entry.size) throw new CorruptPackage();
+      if (hash) {
+        const [digest] = await hash.digests();
+        if (digest !== entry.sha256) throw new CorruptPackage();
+      }
+    } finally {
+      hash?.close();
     }
-    if (parts.length) blobs.push(new Blob(parts));
-    if (written !== entry.size) throw new CorruptPackage();
     return new Blob(blobs, { type: 'application/octet-stream' });
   }
 
@@ -421,6 +440,8 @@ export function retrieverErrorOf(error: unknown): RetrieverErrorCode {
       case 'deleted':
       case 'storage-unavailable':
         return error.code;
+      case 'upload-incomplete':
+        return 'not-ready';
       case 'network':
       case 'timeout':
       case 'rate-limited':

@@ -45,9 +45,16 @@ test.describe('Links opened from other apps', () => {
     await laptop.page.goto('/send');
     await laptop.page.locator('input[type=file]').setInputFiles(file);
     const link = await copiedSessionLink(laptop.page);
-    // A public URL of this origin, never a local address; one session id, nothing secret.
-    expect(link).toMatch(new RegExp(`^${new URL(laptop.page.url()).origin}/j/[A-Za-z0-9_-]{22}$`));
-    await expect(laptop.page.getByText(/works only while this page stays open/)).toBeVisible();
+    // A public URL of this origin, never a local address: the session id, and in the
+    // fragment (never sent to a server) the stored copy that works after the laptop is gone.
+    expect(link).toMatch(
+      new RegExp(
+        `^${new URL(laptop.page.url()).origin}/j/[A-Za-z0-9_-]{22}#[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}$`,
+      ),
+    );
+    await expect(
+      laptop.page.getByText(/this link works for 24 hours|Anyone with this link/),
+    ).toBeVisible();
     const png = await captureDownload(laptop.page, () =>
       laptop.page.getByTestId('download-qr').click(),
     );
@@ -55,7 +62,9 @@ test.describe('Links opened from other apps', () => {
 
     // A fresh phone (no earlier visit, no storage) opens it from a chat that adds tracking.
     const phone = await newDevice(browser, PHONE);
-    await phone.page.goto(`${link}?igsh=MWQ1ZGUxMzBkMA%3D%3D&utm_source=ig_web_copy_link`);
+    const tracked = new URL(link);
+    tracked.search = '?igsh=MWQ1ZGUxMzBkMA%3D%3D&utm_source=ig_web_copy_link';
+    await phone.page.goto(tracked.toString());
     await expect(phone.page.getByText('Incoming files')).toBeVisible({ timeout: 30_000 });
     await phone.page.getByRole('button', { name: 'Accept' }).click();
     await expect(phone.page.getByText(/1 file received from/)).toBeVisible();
@@ -109,7 +118,7 @@ test.describe('Links opened from other apps', () => {
     await Promise.all([laptop, instagram, safari].map((d) => d.context.close()));
   });
 
-  test('a link opened twice connects the second page once the first lets go', async ({
+  test('a link opened twice: the second page gets the files from the stored copy, without waiting', async ({
     browser,
   }) => {
     // Like production: HTTP signaling, where a closing page says goodbye with a beacon.
@@ -118,32 +127,33 @@ test.describe('Links opened from other apps', () => {
     await laptop.page.goto('/send');
     await laptop.page.locator('input[type=file]').setInputFiles(file);
     const link = await copiedSessionLink(laptop.page);
+    await expect(laptop.page.getByText('File ready')).toBeVisible({ timeout: 30_000 });
 
-    // First opened inside Instagram (and carried on there), then in the phone's browser.
+    // First opened inside Instagram (and carried on there): it holds the live session.
     const instagram = await newDevice(browser, INSTAGRAM_IOS);
     await instagram.page.goto(link);
     await instagram.page.getByRole('button', { name: 'Continue here anyway' }).click();
     await expect(instagram.page.getByText('Incoming files')).toBeVisible({ timeout: 30_000 });
+
+    // The phone's browser doesn't have to wait for that page to let go: the stored copy
+    // behind the same link brings the files.
     const safari = await newDevice(browser, PHONE);
     await safari.page.goto(link);
-    await expect(safari.page.getByText('This link is open somewhere else right now')).toBeVisible({
-      timeout: 15_000,
-    });
-
-    // Closing Instagram's page frees the link (nothing was received there), and the
-    // waiting page connects by itself.
-    await instagram.context.close();
-    await expect(safari.page.getByText('Incoming files')).toBeVisible({ timeout: 30_000 });
-    await safari.page.getByRole('button', { name: 'Accept' }).click();
-    await expect(safari.page.getByText(/1 file received from/)).toBeVisible();
+    await expect(safari.page).toHaveURL(/\/s\/[A-Za-z0-9_-]{22}#/, { timeout: 30_000 });
+    await expect(
+      safari.page.getByRole('heading', { name: '1 file ready to download' }),
+    ).toBeVisible();
     const saved = await captureDownload(safari.page, () =>
-      safari.page.getByRole('button', { name: /^Save: / }).click(),
+      safari.page.getByRole('button', { name: /^Download / }).click(),
     );
+    expect(saved.name).toBe(path.basename(file));
     expect(sha256(saved.bytes)).toBe(fileHash(file));
+    await expect(safari.page.getByText('This link is open somewhere else right now')).toHaveCount(
+      0,
+    );
 
     expect([...laptop.problems, ...safari.problems]).toEqual([]);
-    await laptop.context.close();
-    await safari.context.close();
+    await Promise.all([laptop, instagram, safari].map((d) => d.context.close()));
   });
 
   test('a share link opened in Instagram keeps its key through the handoff and downloads', async ({

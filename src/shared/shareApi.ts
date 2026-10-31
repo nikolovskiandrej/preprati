@@ -138,6 +138,24 @@ export interface ShareOwnerStatus {
   accessCount: number;
 }
 
+/**
+ * GET /api/shares/:id/upload — for the creator resuming an interrupted
+ * upload (requires the owner token): what the server already holds.
+ */
+export interface ShareUploadStatus {
+  id: string;
+  status: ShareStatus;
+  chunkCount: number;
+  /** Chunks stored with exactly the expected size. */
+  received: number;
+  /** Indices still to upload (empty once ready). */
+  missing: number[];
+  /** The encrypted manifest is stored. */
+  manifest: boolean;
+  uploadDeadline: number;
+  expiresAt: number | null;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Package layout helpers (shared so the server can validate exact sizes)     */
 /* -------------------------------------------------------------------------- */

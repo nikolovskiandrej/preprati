@@ -11,5 +11,9 @@ if (!globalThis.crypto?.subtle) {
 if (typeof document !== 'undefined') {
   const { afterEach } = await import('vitest');
   const { cleanup } = await import('@testing-library/react');
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    // Per-tab memory (e.g. "continue in this app's browser") must not leak between tests.
+    sessionStorage.clear();
+  });
 }

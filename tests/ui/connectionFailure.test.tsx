@@ -10,11 +10,18 @@ import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { describeQuickError } from '../../src/client/features/quick/errors';
-import { ConnectingStatus, QuickError, RelayNote } from '../../src/client/features/quick/panels';
+import {
+  ConnectingStatus,
+  QuickError,
+  StoredCopyStatus,
+  TransferProgress,
+} from '../../src/client/features/quick/panels';
 import { handOffFiles, handedOffFiles } from '../../src/client/lib/handoff';
 import ShareScreen from '../../src/client/screens/ShareScreen';
 import type { ConnectionDiagnostics, FailureCause } from '../../src/client/transfer/diagnostics';
+import type { TransferSnapshot } from '../../src/client/transfer/engine';
 import type { QuickState } from '../../src/client/transfer/quickSession';
+import type { StoredCopyState } from '../../src/client/transfer/storedCopy';
 import { renderWithProviders } from './render';
 
 const diagnostics: ConnectionDiagnostics = {
@@ -112,22 +119,6 @@ describe('a failed connection', () => {
     expect(screen.queryByText(/choose “Send through preprati.”/)).not.toBeInTheDocument();
   });
 
-  it('explains what relay mode does with the files, and its size limit', () => {
-    const files = [new File(['x'.repeat(10)], 'a.txt')];
-    const { unmount } = renderWithProviders(
-      <RelayNote device="Android · Chrome" relay={relay} files={files} />,
-    );
-    expect(
-      screen.getByText(
-        /keeps them only until Android · Chrome has them, and never longer than 24 hours/,
-      ),
-    ).toBeInTheDocument();
-    unmount();
-    const tooLarge = { ...relay, limits: { ...relay.limits, maxPackageBytes: 5, maxFileBytes: 5 } };
-    renderWithProviders(<RelayNote device="Android · Chrome" relay={tooLarge} files={files} />);
-    expect(screen.getByText(/Up to 5 B can go through preprati. at once/)).toBeInTheDocument();
-  });
-
   it('shows what each side found on request, without addresses', async () => {
     const user = userEvent.setup();
     const view = describeQuickError(failedState('incompatible-networks'))!;
@@ -166,29 +157,132 @@ describe('a failed connection', () => {
     expect(handedOffFiles()).toEqual([]); // used once
   });
 
-  it('says the app is trying another way, with nothing to press, while it recovers', () => {
-    const action = <button type="button">Send through preprati. instead</button>;
-    const { unmount } = renderWithProviders(
-      <ConnectingStatus device="Android · Chrome" recovering slowAction={action} />,
-    );
-    expect(screen.getByText('Connecting to Android · Chrome…')).toBeInTheDocument();
-    expect(screen.getByText(/trying another way\. You don’t need to do anything/)).toBeVisible();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    unmount();
-    renderWithProviders(<ConnectingStatus device="Android · Chrome" recovering viaServer />);
-    expect(screen.getByText('Connecting to Android · Chrome through preprati.…')).toBeVisible();
-    expect(screen.getByText(/A direct connection wasn’t possible/)).toBeVisible();
-  });
-
-  it('tells a slow connection that it will switch by itself when it can', () => {
+  it('connects with one steady message that never talks about methods', () => {
     vi.useFakeTimers();
     try {
-      renderWithProviders(<ConnectingStatus device="Android · Chrome" autoFallback />);
-      expect(screen.getByText('Setting up a direct, encrypted connection.')).toBeVisible();
-      act(() => void vi.advanceTimersByTime(9_000));
-      expect(screen.getByText(/switches to another way on its own/)).toBeVisible();
+      renderWithProviders(<ConnectingStatus device="Android · Chrome" />);
+      const before = document.body.textContent;
+      expect(screen.getByText('Connecting to Android · Chrome…')).toBeVisible();
+      act(() => void vi.advanceTimersByTime(30_000));
+      // Nothing changes while the app tries one way after another in the background.
+      expect(document.body.textContent).toBe(before);
+      expect(before).not.toMatch(/direct|relay|through preprati|another way|trying|method/i);
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('transfer progress', () => {
+  const transfer = (patch: Partial<TransferSnapshot>): TransferSnapshot => ({
+    id: 't1',
+    direction: 'incoming',
+    status: 'transferring',
+    files: [
+      {
+        index: 0,
+        name: 'video.mp4',
+        size: 1000,
+        type: 'video/mp4',
+        lastModified: 0,
+        transferredBytes: 0,
+        done: false,
+      },
+    ],
+    totalBytes: 1000,
+    transferredBytes: 0,
+    startedAt: 0,
+    finishedAt: null,
+    endedBy: null,
+    error: null,
+    ...patch,
+  });
+
+  it('shows the two legs of a stored transfer as one progress that never starts over', () => {
+    const percents: string[] = [];
+    for (const patch of [
+      { stage: 'upload' as const, transferredBytes: 500 },
+      { stage: 'upload' as const, transferredBytes: 1000 },
+      { stage: 'download' as const, transferredBytes: 0 },
+      { stage: 'download' as const, transferredBytes: 1000 },
+    ]) {
+      const { unmount } = renderWithProviders(
+        <TransferProgress
+          transfer={transfer(patch)}
+          rate={null}
+          device="Laptop"
+          onCancel={() => undefined}
+        />,
+      );
+      // The same title whichever leg is running.
+      expect(screen.getByText('Receiving from Laptop')).toBeVisible();
+      percents.push(screen.getByRole('progressbar').getAttribute('aria-valuenow')!);
+      unmount();
+    }
+    expect(percents).toEqual(['25', '50', '50', '100']);
+  });
+});
+
+describe('the stored copy', () => {
+  const copy = (patch: Partial<StoredCopyState>): StoredCopyState => ({
+    phase: 'uploading',
+    ref: 'AAAAAAAAAAAAAAAAAAAAAA.' + 'B'.repeat(43),
+    uploadedBytes: 2_500_000,
+    totalBytes: 10_000_000,
+    rate: null,
+    waitingForNetwork: false,
+    paused: false,
+    expiresAt: null,
+    error: null,
+    ...patch,
+  });
+
+  it('says "sending" with real progress until the server has verified it, then "ready"', () => {
+    const { unmount } = renderWithProviders(
+      <StoredCopyStatus copy={copy({})} fileCount={1} onDelete={() => undefined} />,
+    );
+    expect(screen.getByText('Sending file…')).toBeVisible();
+    expect(screen.getByText('2.5 MB of 10 MB')).toBeVisible();
+    expect(screen.queryByText(/ready|turn off/i)).not.toBeInTheDocument();
+    unmount();
+
+    // Every byte sent, but not yet verified: still not ready, and never 100 %.
+    const { unmount: unmount2 } = renderWithProviders(
+      <StoredCopyStatus
+        copy={copy({ uploadedBytes: 10_000_000 })}
+        fileCount={1}
+        onDelete={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '99');
+    expect(screen.queryByText(/ready/i)).not.toBeInTheDocument();
+    unmount2();
+
+    renderWithProviders(
+      <StoredCopyStatus
+        copy={copy({
+          phase: 'ready',
+          uploadedBytes: 10_000_000,
+          expiresAt: Date.UTC(2030, 0, 2, 12),
+        })}
+        fileCount={2}
+        onDelete={() => undefined}
+      />,
+    );
+    expect(screen.getByText('Files ready')).toBeVisible();
+    expect(screen.getByText(/You can close preprati\. or turn off your phone/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Delete from preprati. now' })).toBeVisible();
+  });
+
+  it('says when it waits for the internet, and carries on by itself', () => {
+    renderWithProviders(
+      <StoredCopyStatus
+        copy={copy({ waitingForNetwork: true })}
+        fileCount={1}
+        onDelete={() => undefined}
+      />,
+    );
+    expect(screen.getByText(/Waiting for the internet — it continues by itself/)).toBeVisible();
   });
 });

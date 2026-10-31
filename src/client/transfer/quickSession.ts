@@ -23,7 +23,7 @@
  * on signaling: drops are repaired with ICE restarts (see PeerLink) and the
  * other device's departure is reported by the channel itself.
  *
- * Relay mode ("Send through preprati.", automatic as above or the sender's
+ * Relay mode (automatic as above, sooner for a sender with a stored copy, or the sender's
  * choice while a direct attempt drags on): the files travel as a temporary,
  * end-to-end encrypted share package instead (see ./relay.ts), and the rest
  * of the session — offer, accept, progress, received files — stays the same.
@@ -166,7 +166,7 @@ export interface QuickState {
    * limits, and how long a package may stay stored at most.
    */
   relay: { limits: RelayLimits; ttlSeconds: number } | null;
-  /** The sender can switch this session to relay mode now ("Send through preprati."). */
+  /** The sender can switch this session to relay mode now (`useRelay()`). */
   canRelay: boolean;
 }
 
@@ -179,6 +179,19 @@ export interface QuickSessionOptions {
   createSignaling?: () => SignalingTransport;
   /** Overrides relay mode's storage and limits, read from the server otherwise (tests). */
   relay?: RelaySetup;
+  /**
+   * Sender: adapts relay mode's storage — the send page hands relay mode the
+   * stored copy it is already uploading, so nothing goes up twice.
+   */
+  wrapRelayStorage?: (storage: RelayStorage) => RelayStorage;
+  /**
+   * Sender: relay mode is ready to go at little cost (the files are already
+   * being stored), so a direct attempt that hasn't opened after
+   * QUICK_RELAY_MS gives way to it instead of waiting for ICE to give up.
+   */
+  preferRelayWhenSlow?: () => boolean;
+  /** Overrides QUICK_RELAY_MS (tests). */
+  quickRelayMs?: number;
 }
 
 interface RelaySetup {
@@ -237,6 +250,13 @@ const HELLO_TIMEOUT_MS = 15_000;
  */
 const SLOT_WAIT_MS = 3 * 60_000;
 const SLOT_RETRY_MS = 4_000;
+/**
+ * With a stored copy, how long a direct attempt may take to open before the
+ * sender switches to it. Direct paths on one network open within a second or
+ * two, and across networks within a few; one that can't open takes ~17 s to
+ * be declared failed (measured on a strict NAT), which is what this saves.
+ */
+const QUICK_RELAY_MS = 6_000;
 /** Relay messages kept while the relay is still being set up (only a few can be early). */
 const MAX_PENDING_RELAY_MESSAGES = 32;
 
@@ -259,7 +279,8 @@ type SessionTimer =
   | 'auto-retry'
   | 'recovery-wait'
   | 'hello'
-  | 'slot';
+  | 'slot'
+  | 'quick-relay';
 
 type ConnectionFailure = NonNullable<QuickState['failure']>;
 
@@ -1004,6 +1025,7 @@ export class QuickSession {
       onEvent: (event) => this.handleEngineEvent(event, generation, link),
     });
     this.update({}, 'connecting');
+    this.armQuickRelay(generation, link);
     // Signals that arrived early: apply this attempt's, keep any for a later one.
     const early = this.pendingSignals;
     this.pendingSignals = early.filter((payload) => attemptOf(payload) > this.attempt);
@@ -1015,6 +1037,21 @@ export class QuickSession {
       const diagnostics = link.diagnostics();
       this.releasePeer();
       this.connectionFailed(diagnostics);
+    });
+  }
+
+  /**
+   * Sender with a stored copy: if this direct attempt hasn't opened in
+   * QUICK_RELAY_MS, switch to relay mode (the copy) rather than wait for it to fail.
+   */
+  private armQuickRelay(generation: number, link: PeerLink): void {
+    if (this.state.role !== 'sender' || !this.options.preferRelayWhenSlow) return;
+    this.setTimer('quick-relay', this.options.quickRelayMs ?? QUICK_RELAY_MS, () => {
+      if (generation !== this.generation || this.peerLink !== link || link.isOpen) return;
+      if (this.linkPhase !== 'connecting' && this.linkPhase !== 'peer-connected') return;
+      if (!this.options.preferRelayWhenSlow?.() || !this.relayPossible()) return;
+      if (!this.signaling?.isOpen || !this.state.peer || this.engine?.busy) return;
+      this.proposeRelay(true);
     });
   }
 
@@ -1137,7 +1174,8 @@ export class QuickSession {
       }
     }
     if (!setup || generation !== this.generation || this.disposed) return;
-    this.relaySetup = setup;
+    const wrap = this.options.wrapRelayStorage;
+    this.relaySetup = wrap ? { ...setup, storage: wrap(setup.storage) } : setup;
     this.update({ relay: { limits: setup.limits, ttlSeconds: setup.ttlSeconds } });
   }
 
@@ -1318,6 +1356,7 @@ export class QuickSession {
 
   private releasePeer(): void {
     this.clearTimer('hello');
+    this.clearTimer('quick-relay');
     this.engine?.dispose();
     this.engine = null;
     this.peerLink?.close();

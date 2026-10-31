@@ -259,4 +259,44 @@ describe('QuickSession relay mode', () => {
     expect(host.state.phase).toBe('completed');
     expect(host.state.received).toHaveLength(1);
   });
+
+  it('with a stored copy, a direct attempt that drags on gives way to it within seconds', async () => {
+    // A strict NAT: checks only fail after a long time (like ~17 s in real browsers).
+    network.failAfterMs = 60_000;
+    let wrapped = 0;
+    const { host, guest } = await pair('sender', {
+      host: {
+        autoOffer: true,
+        preferRelayWhenSlow: () => true,
+        quickRelayMs: 300,
+        wrapRelayStorage: (base) => {
+          wrapped++;
+          return base;
+        },
+      },
+    });
+    const hostPhases = phases(host);
+    host.session.setFiles([new File(['stored before you scanned'], 'menu.pdf')]);
+    const started = Date.now();
+    await until(() => guest.state.phase === 'awaiting-acceptance', 10_000);
+    // Long before the direct attempt could have failed on its own.
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(host.state.route).toBe('server');
+    expect(wrapped).toBe(1);
+    guest.session.accept();
+    await until(() => guest.state.phase === 'completed' && host.state.phase === 'completed');
+    expect(await guest.state.received[0]!.blob.text()).toBe('stored before you scanned');
+    expect(hostPhases).not.toContain('failed');
+  });
+
+  it('without a stored copy, keeps waiting for the direct attempt', async () => {
+    network.failAfterMs = 60_000;
+    const { host } = await pair('sender', {
+      host: { autoOffer: true, preferRelayWhenSlow: () => false, quickRelayMs: 100 },
+    });
+    host.session.setFiles([new File(['x'], 'x.txt')]);
+    await until(() => host.state.phase === 'connecting');
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(host.state).toMatchObject({ phase: 'connecting', route: null });
+  });
 });

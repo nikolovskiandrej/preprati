@@ -29,6 +29,7 @@ import {
   type ShareInfo,
   type ShareOwnerStatus,
   type ShareStatus,
+  type ShareUploadStatus,
 } from '../../shared/shareApi';
 import type { ServerConfig } from '../config';
 import type { BlobStore } from '../storage';
@@ -362,6 +363,55 @@ export class ShareService {
     });
   }
 
+  /**
+   * What an interrupted upload still needs: which chunks the server already
+   * holds (with exactly the expected size) and whether the manifest is there.
+   * The owner resumes by uploading only the rest, then finalizing. One
+   * storage listing per call, so it is meant for resuming, not for polling.
+   */
+  async uploadStatus(id: string, token: string | undefined): Promise<ShareUploadStatus> {
+    const meta = await this.requireOwner(id, token);
+    const status = this.effectiveStatus(meta);
+    const base = {
+      id,
+      status,
+      chunkCount: meta.chunkCount,
+      uploadDeadline: meta.uploadDeadline,
+      expiresAt: meta.expiresAt,
+    };
+    if (status !== 'uploading') {
+      const ready = status === 'ready';
+      return { ...base, manifest: ready, received: ready ? meta.chunkCount : 0, missing: [] };
+    }
+    // Listings are metered on some stores (Vercel Blob counts them like writes).
+    if (this.store.reserveWrites && !(await this.store.reserveWrites(1))) {
+      throw new ShareServiceError(
+        'quota-exceeded',
+        507,
+        'The monthly storage allowance has been used up',
+        86_400,
+      );
+    }
+    const prefix = storagePrefixFor(id);
+    const sizes = new Map<string, number>();
+    try {
+      for await (const object of this.store.list(`${prefix}data/`))
+        sizes.set(object.key, object.size);
+    } catch (error) {
+      throw this.storageFailure(error);
+    }
+    const missing: number[] = [];
+    for (let i = 0; i < meta.chunkCount; i++) {
+      if (sizes.get(chunkKey(prefix, i)) !== expectedChunkCipherSize(i, meta)) missing.push(i);
+    }
+    return {
+      ...base,
+      manifest: sizes.get(`${prefix}data/manifest.bin`) === meta.manifestBytes,
+      received: meta.chunkCount - missing.length,
+      missing,
+    };
+  }
+
   async ownerStatus(id: string, token: string | undefined): Promise<ShareOwnerStatus> {
     const meta = await this.requireOwner(id, token);
     return {
@@ -597,8 +647,20 @@ export class ShareService {
 
   private async requireReadable(id: string): Promise<ShareMeta> {
     const meta = await this.lookup(id);
-    if (!meta || meta.status === 'uploading')
-      throw new ShareServiceError('not-found', 404, 'Share not found');
+    if (!meta) throw new ShareServiceError('not-found', 404, 'Share not found');
+    if (meta.status === 'uploading') {
+      // Nothing of it is readable before finalize verified every object. Saying "not yet"
+      // (instead of "not found") lets a recipient who opened the link early wait for it;
+      // the id is an unguessable 128-bit capability, so this reveals nothing to strangers.
+      if (this.now() > meta.uploadDeadline)
+        throw new ShareServiceError('not-found', 404, 'Share not found');
+      throw new ShareServiceError(
+        'upload-incomplete',
+        409,
+        'These files are still being uploaded',
+        5,
+      );
+    }
     if (meta.status === 'deleted')
       throw new ShareServiceError('deleted', 410, 'This share was deleted');
     if (this.effectiveStatus(meta) === 'expired') {

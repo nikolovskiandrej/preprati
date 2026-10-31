@@ -8,6 +8,13 @@ How Quick Transfer connects two devices — on different networks (home networks
 
 ## 1. Diagnosis
 
+### "The receiver can't connect if the sender turns off the phone" and "transfers feel slow" (31 October 2026)
+
+- **Offline delivery.** A Quick Transfer link was a live session: it could only deliver while the sending page was open and connected. A phone that was switched off — or just put the page to sleep — left the receiver with "session not found" or a connection that never came up. **Fixed:** sending now also stores an end-to-end encrypted copy as soon as files are chosen; the link carries it in its fragment, and a receiver whose live session can't bring the files gets the copy instead ([PROTOCOL.md §5](PROTOCOL.md#5-stored-copy-quick-transfer-links)). The sender's page says **File ready** — and only then that the phone may be switched off — once the server verified the upload.
+- **Slow direct transfers.** Measured in Chrome between two processes: every larger direct transfer stalled for ~5 s at its start (25 MB: 2 MB in 0.8 s, then 0.5 MB in 5 s, then the rest in 0.15 s). Cause: the receiver's frequent progress acknowledgements against the bulk direction, together with a 4 MiB send buffer, stall Chrome's SCTP stack; the raw channel without them had no stall. Fixed with a 1 MiB send buffer and acknowledgements at most every 500 ms / 8 MiB ([PROTOCOL.md §2](PROTOCOL.md#flow-and-backpressure); 25 MB: 6.6 → 1.7 s, 100 MB: 7.6 → 3.0 s).
+- **Slow fallback.** When no direct path exists, the sender waited for the attempt to fail (~17 s, measured) before relay mode began, and relay mode then uploaded and downloaded one after the other. With the stored copy, the upload starts when files are chosen, and the sender switches after 6 s without an open connection — without uploading again.
+- **Technical messages.** "Connecting … through preprati.", "trying another way", "Send through preprati. instead", "Direct connection"/"Through preprati." badges and per-leg relay titles are gone: one status per device, the path decided in the background (exposed only as `data-route` for diagnostics). Real failures still explain themselves, with **Try again** where it can help.
+
 ### "Sometimes you have to press something on both devices" (18 October 2026)
 
 Report: during connecting, users sometimes had to click an extra element on both devices for the transfer to work; otherwise an error appeared and the transfer failed.
@@ -90,10 +97,10 @@ Mobile networks differ by carrier and even by region. Whether a given phone on m
 
 **First, the app recovers on its own.** Nobody has to press anything when a direct attempt fails:
 
-- **The sending device switches to relay mode** (§5) when the server stores packages and the chosen files fit its limits. Both devices say so: "A direct connection wasn’t possible, so the files will go through preprati. — encrypted so that only the two devices can open them." The receiver still accepts or declines the files as usual; nothing is uploaded before it accepts.
+- **The sending device switches to relay mode** (§5) when the server stores packages and the chosen files fit its limits. A sending host with a stored copy doesn't even wait for the attempt to fail: after 6 s without an open connection it switches, and relay mode sends the copy that is already uploading. The receiver still accepts or declines the files as usual.
 - **Otherwise it makes one more direct attempt** after a second (files over the relay limit, or a server without share storage), which helps when the first one failed for a passing reason.
-- **The receiving device** shows "The direct connection didn’t work, so preprati. is trying another way. You don’t need to do anything." and tells the sender its side failed, so a sender whose browser is still checking (some keep going for 30 s) moves on at once. It waits up to 30 s for the sender's next step.
-- While a direct attempt is still trying, the slow note says "If the devices can’t connect directly, preprati. switches to another way on its own." The sender can also choose **Send through preprati. instead** right away; it's optional.
+- **The receiving device** tells the sender its side failed, so a sender whose browser is still checking (some keep going for 30 s) moves on at once. It waits up to 30 s for the sender's next step. A receiver whose link carries a stored copy takes that instead when the live session can't bring the files.
+- Throughout, both devices show one steady "Connecting to …" — which way the files end up travelling is not narrated (the path is exposed as `data-route` for diagnostics).
 
 **Only when that doesn't work either** — the files are too large for relay mode and the automatic attempt failed too, or the other device never answered — does the failure show, on both devices at the same moment (the sender tells the receiver it gave up). The app then tells the user what happened, in English or Macedonian, and what to do:
 
@@ -108,9 +115,8 @@ Mobile networks differ by carrier and even by region. Whether a given phone on m
 
 Then:
 
-- **Send through preprati.** (the sender's device, when relay mode is still possible, e.g. after removing some files) sends the chosen files through relay mode (§5), with a note on what that means: "The files are encrypted on this device first. preprati. keeps them only until _the other device_ has them, and never longer than 24 hours."
 - **Try again** reconnects the same two devices directly, without a new code (up to 6 attempts per session, automatic ones included), and starts the automatic steps afresh. Use it after moving one device to another network (for example, turning Wi-Fi off on a phone).
-- **Send as a link instead** (sender) appears when relay mode is no longer possible because the other device left — also when it left before the files got there. It moves the chosen files to Share Files without choosing them again.
+- **Send as a link instead** (a sender that joined a receiving device) appears when relay mode is no longer possible because the other device left — also when it left before the files got there. It moves the chosen files to Share Files without choosing them again. A sending host doesn't need it: its link already works later.
 - **Connection details** shows, without any addresses, what each device found: public address found or not, strict NAT detected, whether both are on the same network, whether a relay is set up, and how long the attempt ran.
 
 If an established connection drops, both devices show "Connection interrupted. Reconnecting…" while ICE restarts (up to two restarts per drop, within 45 s); after that the connection counts as lost. A page that comes back to the foreground (phones pause background pages) repairs a dropped connection right away, and while a session is live the app keeps a phone's screen on (Screen Wake Lock; released five minutes after the last visible change, and whenever the page is hidden).
@@ -122,7 +128,7 @@ If "Connection details" says **"Public address found (strict NAT)"** for _this d
 1. **Router settings.** Look for a NAT option such as "NAT type", "full cone NAT", "endpoint-independent mapping", or a gaming/NAT-boost mode, and turn it on. Then run `npm run nat-check` again.
 2. **Find out who does the NAT.** Compare the router's WAN/Internet address (on its admin page) with the public address the check reports. If the WAN address is in 100.64.0.0–100.127.255.255, or another private range, your provider uses carrier-grade NAT, and router settings won't help. Ask the provider whether it offers a public IPv4 address or IPv6.
 3. **IPv6.** If your provider supports it, enable IPv6 on the router. Devices that both have IPv6 connect without any NAT.
-4. Otherwise use **Send as a link instead**, or a relay (§6).
+4. Otherwise send from **Send files** (the link works later through its stored copy), or use a relay (§7).
 
 `npm run nat-check` asks two STUN servers from one socket which public port they see, then tries IPv6. It needs only Node.
 
@@ -135,7 +141,7 @@ If "Connection details" says **"Public address found (strict NAT)"** for _this d
 3. **Laptop on cable, phone on Wi-Fi**, on routers that don't pass local discovery (multicast) between the two. Try both on Wi-Fi.
 4. Otherwise: the files go through preprati. automatically (relay mode), which works regardless.
 
-## 5. Relay mode: "Send through preprati."
+## 5. Relay mode
 
 When the devices can't connect directly, the files can still go through preprati. itself, without TURN and without anything new to pay for — and the sending device switches to it on its own (§4). Relay mode reuses the encrypted package format and the temporary storage of Share Files (Vercel Blob in production), but inside the Quick Transfer session: no link to copy, the receiver accepts or declines as usual, and the files land in the same "Received files" list.
 
@@ -156,7 +162,7 @@ When the devices can't connect directly, the files can still go through preprati
 - **Key agreement.** The sender proposes relay mode with its half of an ephemeral ECDH P-256 key agreement; the receiver answers with its own half, naming the proposal it answers. Both derive the message key with HKDF-SHA-256, bound to the session id and both public keys (`src/client/transfer/relayCrypto.ts`).
 - **Control messages** (offer, accept/decline, progress, the package id and key, completion, cancellation) are sealed with AES-256-GCM. The sending side and a message number are authenticated, so the server can't read, alter, replay, reorder or reflect them; a missing message stops the transfer.
 - **The files** are encrypted in the sender's browser chunk by chunk, exactly like Share Files, with a fresh random package key that only travels inside an encrypted control message. The receiver checks every chunk's authentication tag and that the package holds exactly the offered files.
-- **Storage** keeps the package only until the receiver confirms it has everything; then the sender deletes it. If that confirmation never arrives (a page closed mid-way), it expires with the normal share lifetime (`SHARE_TTL`, 24 h in production).
+- **Storage** keeps the package only until the receiver confirms it has everything; then the sender deletes it. If that confirmation never arrives (a page closed mid-way), it expires with the normal share lifetime (`SHARE_TTL`, 24 h in production). A sending host's **stored copy** is the exception: relay mode hands that over as its package (nothing uploads twice) and leaves it in place afterwards, because it is the link's copy.
 - **Trust.** The server relays the public keys, so — as for WebRTC itself, whose DTLS fingerprints also travel over signaling — relay mode protects against a passive or curious server, not one that actively swaps keys during setup. File names and contents are never visible to the server either way.
 - **Limits and cost.** Relay mode inherits the Share Files limits and safeguards: 100 MB per transfer and 100 files in the current setup, the storage quota, the active-share limit, and the Blob write budget that stops new uploads before the Hobby allowance runs out. A 100 MB transfer uses about 30 Blob writes (≈ 60 such transfers a month at most); small files use a handful. When storage is full or the monthly budget is used up, the sender sees "preprati. can't store files right now, so nothing was sent" at once instead of waiting. Nothing in relay mode can create charges.
 - **Signaling pace.** During a relay transfer both devices poll once a second (progress reports travel over signaling), and every 5 s while relay mode is idle.
@@ -239,7 +245,7 @@ Roughly: a 10-minute session costs about 600 commands (≈ 800 such sessions a m
 1. Open the deployed app (`https://preprati.vercel.app`) on a laptop on home Wi-Fi.
 2. On a phone, **turn Wi-Fi off** (mobile data only), scan the QR code, and send a file.
 3. Check the badge: "Direct connection" means STUN worked across the two networks.
-4. If it can't connect directly, the badge says "Through preprati." after about 20 s, without any button in between (and "Connection details" is shown only if even that fails). To test direct connections specifically, try again after switching networks, a phone hotspot, a friend's network or another carrier.
+4. If it can't connect directly, the files still arrive without any button in between — through relay mode (after ~6 s with a stored copy, ~18 s without) — and the page never says which way they went; the live panel's `data-route` attribute does (`direct`, `relay` for TURN, `server` for relay mode). "Connection details" is shown only if even that fails. To test direct connections specifically, try again after switching networks, a phone hotspot, a friend's network or another carrier.
 5. For a network change mid-transfer, start a large transfer on Wi-Fi, then turn Wi-Fi off on the phone. Expect "Reconnecting…" and then the transfer continuing.
 6. **To follow a session afterwards**, the server log has its lifecycle under one short tag: `npx vercel@63.1.2 logs --environment production --since 1h --json`, then look for `"msg":"signaling"` entries (`session-created`, `device-joined`, `recovery` with `step` `attempt-failed` / `relay-proposed` / `relay-accepted` / `retry` / `gave-up`, `peer-left`). They contain no ids, codes, labels or addresses.
 

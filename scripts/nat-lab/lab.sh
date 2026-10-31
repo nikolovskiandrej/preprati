@@ -6,7 +6,7 @@
 # can be tested without two physical networks. See docs/CONNECTIVITY.md.
 #
 #   scripts/nat-lab/lab.sh up                 create networks and containers
-#   scripts/nat-lab/lab.sh scenarios [1 2 …]  run scenarios (all by default)
+#   scripts/nat-lab/lab.sh scenarios [1 2 …]  run scenarios (all by default; 10 = offline delivery)
 #   scripts/nat-lab/lab.sh down               remove everything the lab created
 #
 # Requirements: Linux, Docker, Node and Google Chrome installed on the host,
@@ -174,10 +174,29 @@ devices() {
   done
 }
 wait_devices() { wait "$pid_a" "$pid_b" 2>/dev/null; }
+
+# offline <tag> <payload MB>: A sends and shuts down once its page says the files are ready;
+# only then does B, on its own network, open the link (offline.mjs).
+offline() {
+  local tag=$1
+  rm -f "$RESULTS"/*-"$tag" "$RESULTS"/*-"$tag".* "$RESULTS"/offline-result-"$tag"-*
+  cp "$LAB/offline.mjs" "$RESULTS/offline.mjs"
+  for side in a b; do
+    local role; role=$([ $side = a ] && echo sender || echo recipient)
+    docker exec $P-device-$side chroot /host /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" \
+      --clear-groups /usr/bin/env HOME=/tmp/home-$side PROJECT="$PROJECT" CHROME_BIN="$CHROME_BIN" \
+      sh -c "mkdir -p /tmp/home-$side && exec '$NODE_BIN' /tmp/offline.mjs $role $APP $tag $2" &
+    eval "pid_$side=$!"
+  done
+  wait "$pid_a" "$pid_b" 2>/dev/null
+  for role in sender recipient; do
+    echo "   $role: $(cat "$RESULTS/offline-result-$tag-$role.json" | tr -d '\n' | sed 's/  */ /g')"
+  done
+}
 report() { "$NODE_BIN" "$LAB/report.mjs" "$RESULTS" "$1" ${ICE:+--ice}; }
 
 scenarios() {
-  local list=${*:-1 2 3 4 5 6 7 8 9}
+  local list=${*:-1 2 3 4 5 6 7 8 9 10}
   for s in $list; do
     echo
     case $s in
@@ -221,6 +240,9 @@ scenarios() {
        for _ in $(seq 1 300); do [ -f "$RESULTS/recovering-s9-guest" ] && break; sleep 0.2; done
        nat b home; echo "   (B's network works again)"
        wait_devices; report s9 ;;
+    10) echo "10. Offline delivery: A (home network) sends and shuts down; B (strict NAT) gets the files later"
+       nat a home; nat b strict; throttle a 20mbit; throttle b 50mbit; server "${HTTP_SIGNALING[@]}"
+       offline s10 12 ;;
     *) echo "Unknown scenario $s" ;;
     esac
   done

@@ -162,7 +162,90 @@ describe('ShareService', () => {
     await expect(service.finalize(created.id, created.ownerToken)).rejects.toMatchObject({
       code: 'upload-incomplete',
     });
-    await expect(service.getInfo(created.id)).rejects.toMatchObject({ code: 'not-found' }); // not public before finalize
+    // Not readable before finalize — recipients are told "not yet" (409), and get no data.
+    await expect(service.getInfo(created.id)).rejects.toMatchObject({
+      code: 'upload-incomplete',
+      status: 409,
+    });
+    await expect(service.openManifest(created.id)).rejects.toMatchObject({
+      code: 'upload-incomplete',
+    });
+    await expect(service.openChunk(created.id, 0)).rejects.toMatchObject({
+      code: 'upload-incomplete',
+    });
+    // Once its upload window has closed, an unfinished package is simply gone.
+    now += 11 * 60_000;
+    await expect(service.getInfo(created.id)).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('tells the owner what an interrupted upload still needs, and resuming completes it', async () => {
+    const created = await service.create({
+      chunkBytes: CHUNK,
+      chunkCount: 3,
+      cipherBytes: 2 * (CHUNK + SHARE_CHUNK_OVERHEAD) + 100 + SHARE_CHUNK_OVERHEAD,
+      manifestBytes: 540,
+    });
+    const full = new Uint8Array(CHUNK + SHARE_CHUNK_OVERHEAD);
+    await service.putChunk(created.id, created.ownerToken, 1, full);
+    // A chunk cut short by the interruption counts as missing.
+    await store.put(`${storagePrefixFor(created.id)}data/chunks/0000002.bin`, new Uint8Array(50));
+
+    const status = await service.uploadStatus(created.id, created.ownerToken);
+    expect(status).toMatchObject({
+      status: 'uploading',
+      chunkCount: 3,
+      received: 1,
+      missing: [0, 2],
+      manifest: false,
+    });
+    // Only the owner may ask.
+    await expect(service.uploadStatus(created.id, 'x'.repeat(43))).rejects.toMatchObject({
+      code: 'unauthorized',
+    });
+
+    await service.putChunk(created.id, created.ownerToken, 0, full);
+    await service.putChunk(
+      created.id,
+      created.ownerToken,
+      2,
+      new Uint8Array(100 + SHARE_CHUNK_OVERHEAD),
+    );
+    await service.putManifest(created.id, created.ownerToken, new Uint8Array(540));
+    expect(await service.uploadStatus(created.id, created.ownerToken)).toMatchObject({
+      missing: [],
+      manifest: true,
+    });
+    const finalized = await service.finalize(created.id, created.ownerToken);
+    expect(await service.uploadStatus(created.id, created.ownerToken)).toMatchObject({
+      status: 'ready',
+      received: 3,
+      missing: [],
+      expiresAt: finalized.expiresAt,
+    });
+    await expect(service.getInfo(created.id)).resolves.toMatchObject({ chunkCount: 3 });
+  });
+
+  it('counts the resume listing against a metered store’s allowance', async () => {
+    const created = await service.create({
+      chunkBytes: CHUNK,
+      chunkCount: 1,
+      cipherBytes: 100 + SHARE_CHUNK_OVERHEAD,
+      manifestBytes: 540,
+    });
+    let reserved = 0;
+    let allowed = true;
+    Object.assign(store, {
+      reserveWrites: async (n: number) => {
+        reserved += n;
+        return allowed;
+      },
+    });
+    await service.uploadStatus(created.id, created.ownerToken);
+    expect(reserved).toBe(1);
+    allowed = false;
+    await expect(service.uploadStatus(created.id, created.ownerToken)).rejects.toMatchObject({
+      code: 'quota-exceeded',
+    });
   });
 
   it('accepts only exactly-sized chunks, in range, from the owner', async () => {

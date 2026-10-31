@@ -11,7 +11,6 @@ import { InAppBrowserGate, useInAppBrowserGate } from '../features/common/InAppB
 import { describeQuickError } from '../features/quick/errors';
 import {
   ConnectingStatus,
-  ConnectionBadge,
   IncomingOffer,
   LivePanel,
   PairingTicket,
@@ -117,17 +116,7 @@ export default function ReceiveScreen() {
           : { key: 'creating', node: <StatusBlock busy title={t('quick.creating')} /> };
       case 'peer-connected':
       case 'connecting':
-        return {
-          key: state.route === 'server' ? 'connecting-server' : 'connecting',
-          node: (
-            <ConnectingStatus
-              device={device}
-              viaServer={state.route === 'server'}
-              recovering={state.recovering}
-              autoFallback={!!state.relay}
-            />
-          ),
-        };
+        return { key: 'connecting', node: <ConnectingStatus device={device} /> };
       case 'connected':
         return {
           key: 'connected',
@@ -136,9 +125,7 @@ export default function ReceiveScreen() {
               busy
               title={t('quick.connectedTo', { device })}
               detail={t('quick.waitingForFiles', { device })}
-            >
-              <ConnectionBadge route={state.route} />
-            </StatusBlock>
+            />
           ),
         };
       case 'awaiting-acceptance':
@@ -162,15 +149,12 @@ export default function ReceiveScreen() {
         return {
           key: 'transferring',
           node: state.transfer ? (
-            <>
-              <TransferProgress
-                transfer={state.transfer}
-                rate={state.rate}
-                device={device}
-                onCancel={() => session.cancelTransfer()}
-              />
-              <ConnectionBadge route={state.route} />
-            </>
+            <TransferProgress
+              transfer={state.transfer}
+              rate={state.rate}
+              device={device}
+              onCancel={() => session.cancelTransfer()}
+            />
           ) : null,
         };
       case 'completed':
@@ -217,7 +201,7 @@ export default function ReceiveScreen() {
     <div>
       <FlowHeader title={t('quick.receiveTitle')} lead={t('quick.receiveLead')} mode="quick" />
       <div className={styles.receive}>
-        <LivePanel stateKey={live.key}>
+        <LivePanel stateKey={live.key} route={state?.route} recovering={state?.recovering}>
           {state?.reconnecting ? <ReconnectingNotice /> : null}
           {live.node}
         </LivePanel>

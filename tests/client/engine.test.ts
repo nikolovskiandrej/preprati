@@ -135,8 +135,9 @@ describe('TransferEngine', () => {
   });
 
   it('reports real, monotonic byte progress from receiver acknowledgements', async () => {
+    // Acknowledgements come every 8 MiB (or 500 ms): 20 MB gets several on the way.
     const { sender, receiver } = await connected(256 * 1024);
-    sender.engine.offer([randomFile('big.bin', 5_000_000)]);
+    sender.engine.offer([randomFile('big.bin', 20_000_000)]);
     receiver.engine.accept((await receiver.waitFor((s) => s.status === 'offered')).id);
     await sender.waitFor((s) => s.status === 'completed');
     const progress = sender.snapshots
@@ -145,7 +146,7 @@ describe('TransferEngine', () => {
     expect(progress.length).toBeGreaterThan(2);
     for (let i = 1; i < progress.length; i++)
       expect(progress[i]!).toBeGreaterThanOrEqual(progress[i - 1]!);
-    expect(Math.max(...progress)).toBeLessThanOrEqual(5_000_000);
+    expect(Math.max(...progress)).toBeLessThanOrEqual(20_000_000);
   });
 
   it('respects backpressure: bufferedAmount stays bounded on a slow channel', async () => {
@@ -153,8 +154,8 @@ describe('TransferEngine', () => {
     sender.engine.offer([randomFile('slow.bin', 12_000_000)]);
     receiver.engine.accept((await receiver.waitFor((s) => s.status === 'offered')).id);
     await receiver.waitFor((s) => s.status === 'completed', 20_000);
-    // HIGH_WATER is 4 MiB; at most one frame can be queued past it.
-    expect(sender.channel.peakBuffered).toBeLessThanOrEqual(4 * 1024 * 1024 + MAX_FRAME_BYTES);
+    // HIGH_WATER is 1 MiB; at most one frame can be queued past it.
+    expect(sender.channel.peakBuffered).toBeLessThanOrEqual(1024 * 1024 + MAX_FRAME_BYTES);
     // Frames never exceed the agreed maximum message size.
     const frames = sender.channel.sent.filter((m): m is ArrayBuffer => typeof m !== 'string');
     expect(Math.max(...frames.map((f) => f.byteLength))).toBeLessThanOrEqual(MAX_FRAME_BYTES);

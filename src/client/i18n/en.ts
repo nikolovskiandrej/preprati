@@ -36,8 +36,8 @@ export const en = {
     lead: 'Send files between your devices. No accounts. No installations. Just transfer.',
     quick: {
       title: 'Quick Transfer',
-      tag: 'Both devices online, right now',
-      body: 'Move files between two devices right now. Keep both pages open — nothing is stored on a server.',
+      tag: 'Right away, or later from the link',
+      body: 'Send files to another device, right away. The link keeps working after you close preprati.: files are encrypted on your device first and kept only temporarily.',
       send: 'Send files',
       receive: 'Receive files',
       haveCode: 'Have a pairing code?',
@@ -58,7 +58,7 @@ export const en = {
       title: 'Private by design',
       directTitle: 'Direct when possible',
       directBody:
-        'Quick Transfer sends files between connected devices. Some networks need an encrypted relay.',
+        'Files go straight between devices when they can. Otherwise they travel encrypted through preprati., which can’t read them and deletes them when the link expires.',
       encryptedTitle: 'Encrypted links',
       encryptedBody:
         'Share Files encrypts files in your browser before they are stored, and deletes them when they expire.',
@@ -99,6 +99,8 @@ export const en = {
     sessionImageTitleSend: 'Scan to connect and send files',
     shareImageTitle: 'Scan to download shared files',
     sessionImageNote: 'Live session · works only while the sender’s page is open',
+    sessionImageNoteStored: 'Encrypted · works until {date}',
+    sessionImageNoteStoring: 'Encrypted · works once sending finishes',
     shareImageNote: 'Expires {date} · {count, plural, one {# file} other {# files}}',
   },
   quick: {
@@ -114,6 +116,7 @@ export const en = {
     codeLabel: 'Pairing code',
     codeHelp:
       'On the other device, scan the QR code with the camera, or open {host} and enter this code.',
+    linkHelp: 'Scan the QR code with the other device’s camera, or send the link.',
     keepOpen:
       'Keep this page open. The code only works while this session is live — it never stores your files.',
     expiresIn: 'Code expires in {time}',
@@ -121,9 +124,30 @@ export const en = {
       'This link works only while this page stays open, so keep preprati. open until the files are delivered.',
     reopened:
       'The device that opened your link left before anything was sent. The same link and code still work.',
-    laterHint:
-      'Sending the link in a chat to someone who may open it later? This page has to stay open for it to work — a share link keeps working without it.',
-    laterAction: 'Make a link that works later',
+    copySending: '{count, plural, one {Sending file…} other {Sending files…}}',
+    copySendingHint:
+      'Keep preprati. open until this finishes. After that, the other person can get the files even if your phone is off.',
+    copyWaiting: 'Waiting for the internet — it continues by itself',
+    copyReady: '{count, plural, one {File ready} other {Files ready}}',
+    copyReadyHint: 'You can close preprati. or turn off your phone. The link works until {date}.',
+    copyDelete: 'Delete from preprati. now',
+    copyDeleted:
+      'The files were deleted from preprati. This link works only while this page stays open.',
+    copyLinkNote:
+      'Anyone with this link can download the files until {date}, even after you close preprati.',
+    copyLinkPending:
+      'Once sending finishes, this link works for {ttl} — even after you close preprati.',
+    copyKeepOpen: 'The pairing code works while this page is open.',
+    copyTooLarge:
+      'Files over {size} in total can’t be kept on preprati., so this link works only while this page stays open.',
+    copyFailed:
+      'The files couldn’t be stored on preprati., so this link works only while this page stays open.',
+    liveEndedCopy: '{device} disconnected. The link still works.',
+    resumeTitle: 'Sending didn’t finish',
+    resumeBody:
+      'Choose {name} again to continue where it stopped. A link you already sent starts working once it’s done.',
+    resumeFiles: 'the same {count} files',
+    resumeDiscard: 'Discard',
     slotBusyTitle: 'This link is open somewhere else right now',
     slotBusyBody:
       'Another browser or device has it open. As soon as that page is closed, this one connects — you don’t need to do anything here.',
@@ -135,22 +159,8 @@ export const en = {
     decline: 'Decline',
     awaitingApproval: 'Waiting for {device} to allow this device…',
     connecting: 'Connecting to {device}…',
-    connectingHint: 'Setting up a direct, encrypted connection.',
-    connectingServer: 'Connecting to {device} through preprati.…',
-    connectingServerHint: 'Agreeing on a key that only the two devices know.',
-    connectingServerRecovering:
-      'A direct connection wasn’t possible, so the files will go through preprati. — encrypted so that only the two devices can open them.',
-    connectingRecovering:
-      'The direct connection didn’t work, so preprati. is trying another way. You don’t need to do anything.',
+    connectingHint: 'Files are end-to-end encrypted on the way.',
     connectedTo: 'Connected to {device}',
-    routeDirect: 'Direct connection',
-    routeRelay: 'Relayed connection',
-    routeDirectHint: 'Files travel straight between the two devices, encrypted.',
-    routeRelayHint:
-      'Files travel through an encrypted relay because a direct path wasn’t possible.',
-    routeServer: 'Through preprati.',
-    routeServerHint:
-      'Files are encrypted on the sending device and pass through preprati. only for this transfer.',
     waitingForFiles: 'Waiting for files from {device}…',
     chooseToSend: 'Choose the files to send to {device}.',
     sendNow: 'Send {count, plural, one {# file} other {# files}}',
@@ -163,10 +173,6 @@ export const en = {
     transferring: 'Transferring',
     sending: 'Sending to {device}',
     receiving: 'Receiving from {device}',
-    relayUploading: 'Encrypting and uploading for {device}',
-    relayPeerDownloading: '{device} is downloading the files',
-    relayPeerUploading: '{device} is uploading the files',
-    relayDownloading: 'Downloading from {device}',
     progress: '{done} of {total}',
     speed: '{speed} · {eta} left',
     cancelTransfer: 'Cancel transfer',
@@ -200,19 +206,10 @@ export const en = {
     youDeclined: 'You declined the files.',
     invalidLink: 'This connection link is incomplete. Check it, or enter the pairing code instead.',
     enterCode: 'Enter a code',
-    connectingSlow: 'Still trying… Devices on different networks can take up to half a minute.',
-    connectingSlowAuto:
-      'Still trying… If the devices can’t connect directly, preprati. switches to another way on its own.',
     reconnecting: 'Connection interrupted. Reconnecting…',
     reconnectingHint: 'Files keep moving as soon as the devices find each other again.',
     tryAgain: 'Try again',
     sendAsLink: 'Send as a link instead',
-    relaySend: 'Send through preprati.',
-    relaySendInstead: 'Send through preprati. instead',
-    relayNote:
-      'The files are encrypted on this device first. preprati. keeps them only until {device} has them, and never longer than {time}.',
-    relayTooLarge:
-      'Up to {size} can go through preprati. at once. Choose fewer or smaller files to use it.',
     details: {
       title: 'Connection details',
       thisDevice: 'This device',
@@ -291,6 +288,10 @@ export const en = {
   recipient: {
     eyebrow: 'Shared with you',
     titleLoading: 'Opening shared files…',
+    notReadyTitle: 'Almost there',
+    notReadyBody:
+      'The sender is still sending these files. This page opens them as soon as they’re ready.',
+    notReadyHint: 'If the sender’s phone is off, that happens once they open preprati. again.',
     title: '{count, plural, one {# file ready to download} other {# files ready to download}}',
     fetching: 'Fetching the encrypted package…',
     decrypting: 'Decrypting in your browser…',
@@ -364,11 +365,9 @@ export const en = {
     relayUnanswered:
       'The other device didn’t answer. Check that its preprati. page is still open, then try again.',
     relayTooLarge:
-      'These files are too large to send through preprati. Choose fewer or smaller files, then send again.',
-    relayStorage:
-      'preprati. can’t store files right now, so nothing was sent. Try again later, or try connecting the devices directly again.',
-    relayNetwork:
-      'The transfer through preprati. was interrupted. Check the internet connection, then send again.',
+      'These files are too large to send. Choose fewer or smaller files, then send again.',
+    relayStorage: 'preprati. can’t store files right now, so nothing was sent. Try again later.',
+    relayNetwork: 'The transfer was interrupted. Check the internet connection, then send again.',
     protocolError: 'The transfer stopped because the data didn’t match what was announced.',
     fileReadFailed: 'A file couldn’t be read. It may have been moved or changed — choose it again.',
     versionMismatch:
@@ -389,6 +388,7 @@ export const en = {
     shareDeleteFailed: 'Couldn’t delete the share. Check your connection and try again.',
     invalidLink: 'This link is incomplete or broken. Ask the sender for the full link.',
     notFound: 'There are no files at this link. It may be mistyped, or the upload never finished.',
+    notReady: 'These files haven’t finished uploading yet. Try again in a moment.',
     expired: 'This share has expired and its files were removed.',
     deleted: 'The sender deleted this share.',
     invalidKey:

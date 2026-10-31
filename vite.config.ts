@@ -29,6 +29,10 @@ export default defineConfig(({ mode }) => {
     preview: {
       port: 4173,
     },
+    // The SHA-256 worker (src/client/share/hashWorker.ts) is a module worker.
+    worker: {
+      format: 'es' as const,
+    },
     build: {
       outDir: 'dist/client',
       emptyOutDir: true,

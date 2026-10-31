@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import { SHARE_CHUNK_OVERHEAD, SHARE_FORMAT_VERSION } from '../../shared/constants';
+import { SHA256_HEX_PATTERN } from './packageHasher';
 
 export const ShareManifestSchema = z
   .object({
@@ -24,6 +25,11 @@ export const ShareManifestSchema = z
           size: z.number().int().nonnegative(),
           lastModified: z.number().int().nonnegative(),
           offset: z.number().int().nonnegative(),
+          /**
+           * SHA-256 (hex) of the file's plaintext, checked after the file is put back
+           * together. Packages from before checksums have none.
+           */
+          sha256: z.string().regex(SHA256_HEX_PATTERN).optional(),
         }),
       )
       .min(1)
@@ -56,9 +62,22 @@ export function cipherBytesFor(totalBytes: number, chunkBytes: number): number {
   return totalBytes + chunkCountFor(totalBytes, chunkBytes) * SHARE_CHUNK_OVERHEAD;
 }
 
-export function buildManifest(files: File[], chunkBytes: number, now = Date.now()): ShareManifest {
+/** Stands in for a file's checksum until it is known; real digests have the same length. */
+export const PENDING_SHA256 = '0'.repeat(64);
+
+/**
+ * The package layout of `files`. `hashes` are the files' SHA-256 digests; the
+ * manifest is sealed last, once they are known, and placeholders of the same
+ * length size it beforehand (its encrypted size is declared up front).
+ */
+export function buildManifest(
+  files: File[],
+  chunkBytes: number,
+  now = Date.now(),
+  hashes?: readonly string[],
+): ShareManifest {
   let offset = 0;
-  const entries = files.map((file) => {
+  const entries = files.map((file, index) => {
     const entry = {
       name: (file.name || 'file').slice(0, 1024),
       type: file.type.slice(0, 255),
@@ -67,6 +86,7 @@ export function buildManifest(files: File[], chunkBytes: number, now = Date.now(
         ? Math.max(0, Math.floor(file.lastModified))
         : 0,
       offset,
+      sha256: hashes?.[index] ?? PENDING_SHA256,
     };
     offset += file.size;
     return entry;
