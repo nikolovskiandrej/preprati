@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyFailure, type ConnectionDiagnostics } from '../../src/client/transfer/diagnostics';
-import { PeerLink, type PeerFailure } from '../../src/client/transfer/peerLink';
+import { PeerLink, type PathTrouble, type PeerFailure } from '../../src/client/transfer/peerLink';
 import type { NegotiationPayload } from '../../src/shared/signaling';
 import { FakeNetwork, type FakePeerConnection } from '../helpers/fakeWebRtc';
 
@@ -17,6 +17,7 @@ interface Side {
   failed: Array<{ reason: PeerFailure; diagnostics: ConnectionDiagnostics }>;
   lost: number;
   reconnecting: boolean[];
+  trouble: PathTrouble[];
 }
 
 describe('PeerLink', () => {
@@ -45,6 +46,7 @@ describe('PeerLink', () => {
         failed: [],
         lost: 0,
         reconnecting: [],
+        trouble: [],
       } as unknown as Side;
       side.link = new PeerLink({
         iceServers: ICE,
@@ -62,6 +64,7 @@ describe('PeerLink', () => {
         onFailed: (reason, diagnostics) => side.failed.push({ reason, diagnostics }),
         onLost: () => side.lost++,
         onReconnecting: (value) => side.reconnecting.push(value),
+        onUnstable: (trouble) => side.trouble.push(trouble),
       });
       return side;
     };
@@ -160,7 +163,7 @@ describe('PeerLink', () => {
     expect([offerer.reconnecting, answerer.reconnecting]).toEqual([[true], [true]]);
     await vi.advanceTimersByTimeAsync(1_000);
     network.restoreLinks();
-    await vi.advanceTimersByTimeAsync(2_000); // the offerer restarts ICE after 2.5 s
+    await vi.advanceTimersByTimeAsync(2_000); // the offerer restarts ICE after 1 s
 
     expect(pcs[0]!.offers.filter((options) => options?.iceRestart)).toHaveLength(1);
     expect([offerer.reconnecting, answerer.reconnecting]).toEqual([
@@ -207,6 +210,76 @@ describe('PeerLink', () => {
     // Restarts are bounded per drop.
     expect(pcs[0]!.offers.filter((options) => options?.iceRestart).length).toBeLessThanOrEqual(2);
     expect(offerer.failed).toEqual([]);
+  });
+
+  /** Drops the path; it can be repaired right away. */
+  const dropBriefly = async () => {
+    network.dropLinks();
+    network.restoreLinks();
+    await vi.advanceTimersByTimeAsync(1_500);
+  };
+
+  it('reports a path that dies right after opening', async () => {
+    const { offerer, answerer } = pair();
+    await Promise.all([offerer.link.start(), answerer.link.start()]);
+    await vi.advanceTimersByTimeAsync(7_000);
+    await dropBriefly();
+    expect([offerer.trouble, answerer.trouble]).toEqual([['early'], ['early']]);
+    expect(offerer.reconnecting).toEqual([true, false]); // the repair itself worked
+  });
+
+  it('takes one later drop for what it usually is: a change of network', async () => {
+    const { offerer, answerer } = pair();
+    await Promise.all([offerer.link.start(), answerer.link.start()]);
+    await vi.advanceTimersByTimeAsync(12_000);
+    await dropBriefly();
+    expect(offerer.reconnecting).toEqual([true, false]);
+    // Another one much later is a separate incident.
+    await vi.advanceTimersByTimeAsync(90_000);
+    await dropBriefly();
+    expect(offerer.reconnecting).toEqual([true, false, true, false]);
+    expect([offerer.trouble, answerer.trouble]).toEqual([[], []]);
+    expect(offerer.link.unreliable).toBe(false);
+  });
+
+  it('reports every drop of a path that keeps dropping after its repairs', async () => {
+    const { offerer, answerer } = pair();
+    await Promise.all([offerer.link.start(), answerer.link.start()]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    for (let drop = 0; drop < 3; drop++) {
+      await dropBriefly();
+      await vi.advanceTimersByTimeAsync(8_000);
+    }
+    expect(offerer.trouble).toEqual(['repeated', 'repeated']);
+    expect(answerer.trouble).toEqual(['repeated', 'repeated']);
+    expect([offerer.link.unreliable, answerer.link.unreliable]).toEqual([true, true]);
+  });
+
+  it('reports a repair the other device answered but that leads nowhere', async () => {
+    const { offerer, answerer } = pair();
+    await Promise.all([offerer.link.start(), answerer.link.start()]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    network.dropLinks();
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(offerer.trouble).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([offerer.trouble, answerer.trouble]).toEqual([['stuck'], ['stuck']]);
+  });
+
+  it('doesn’t blame the path while the other device answers nothing (a locked phone)', async () => {
+    let asleep = false;
+    const { offerer, answerer } = pair({
+      deliver: (to, payloads) => {
+        if (asleep) return;
+        for (const payload of payloads) void to.link.handleSignal(payload);
+      },
+    });
+    await Promise.all([offerer.link.start(), answerer.link.start()]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    asleep = true;
+    network.dropLinks();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect([offerer.trouble, answerer.trouble]).toEqual([[], []]);
   });
 
   it('times out when nothing ever connects', async () => {

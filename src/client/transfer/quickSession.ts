@@ -23,6 +23,13 @@
  * on signaling: drops are repaired with ICE restarts (see PeerLink) and the
  * other device's departure is reported by the channel itself.
  *
+ * A connection that opened can still turn out useless: the path dies within
+ * seconds, again after every repair. The sender then moves the session to
+ * relay mode, also in the middle of a transfer (`handlePathTrouble`); files
+ * the receiver had accepted carry on without asking again. When relay mode
+ * isn't possible and repairs bring nothing across, the session stops and
+ * says so instead of "reconnecting" forever.
+ *
  * Relay mode (automatic as above, sooner for a sender with a stored copy, or the sender's
  * choice while a direct attempt drags on): the files travel as a temporary,
  * end-to-end encrypted share package instead (see ./relay.ts), and the rest
@@ -40,6 +47,7 @@ import { RateMeter, type RateEstimate } from '../lib/rateMeter';
 import type {
   IceServerConfig,
   JoinTarget,
+  RelayReason,
   ServerMessage,
   SignalingErrorCode,
   SignalPayload,
@@ -59,9 +67,16 @@ import {
   type TransferSnapshot,
 } from './engine';
 import { countIceServers, toRtcIceServers } from './iceConfig';
-import { PeerLink, type ConnectionRoute } from './peerLink';
+import { PeerLink, type ConnectionRoute, type PathTrouble } from './peerLink';
 import { HttpSignalingClient } from './httpSignalingClient';
-import { RelayEngine, relayLimitProblem, type RelayLimits, type RelayStorage } from './relay';
+import {
+  isActive,
+  RelayEngine,
+  relayLimitProblem,
+  sameOffer,
+  type RelayLimits,
+  type RelayStorage,
+} from './relay';
 import {
   createRelayKeyPair,
   deriveRelayKey,
@@ -257,6 +272,20 @@ const SLOT_RETRY_MS = 4_000;
  * be declared failed (measured on a strict NAT), which is what this saves.
  */
 const QUICK_RELAY_MS = 6_000;
+/**
+ * Moving from a direct connection that had worked to relay mode: how long the
+ * other device may take to answer. Longer than for a fresh proposal, because
+ * a phone may just have locked its screen for a moment.
+ */
+const MOVE_WAIT_MS = 45_000;
+/** Repairs in a row that bring no file data across before the session stops trying. */
+const MAX_DEAD_REPAIRS = 4;
+/** How long a transfer that moves to relay mode may take to be offered again. */
+const RESUME_WAIT_MS = 30_000;
+/** A direct connection that was given up stays open this long, so its closing can't be mistaken for a departure. */
+const RETIRED_LINK_MS = 10_000;
+/** In relay mode, how long signaling keeps a brisk pace for the first offer before it idles. */
+const RELAY_ATTENTIVE_MS = 2 * 60_000;
 /** Relay messages kept while the relay is still being set up (only a few can be early). */
 const MAX_PENDING_RELAY_MESSAGES = 32;
 
@@ -280,7 +309,10 @@ type SessionTimer =
   | 'recovery-wait'
   | 'hello'
   | 'slot'
-  | 'quick-relay';
+  | 'quick-relay'
+  | 'retired-link'
+  | 'resume'
+  | 'relay-idle';
 
 type ConnectionFailure = NonNullable<QuickState['failure']>;
 
@@ -315,10 +347,31 @@ export class QuickSession {
   private relayPending = false;
   /** Receiver: the sender's public key of the relay currently set up. */
   private relayPeerKey: string | null = null;
+  /** Receiver: every proposal answered so far (a repeated delivery must not start it again). */
+  private readonly seenRelayKeys = new Set<string>();
   /** Relay messages that arrived while the relay key was still being derived. */
   private pendingRelayMessages: Array<{ seq: number; data: string }> = [];
-  /** Offer the selected files as soon as the relay is up (the sender chose "Send through"). */
-  private offerWhenRelayReady = false;
+  /** Offer the selected files as soon as the devices are connected (again). */
+  private offerWhenReady = false;
+  /**
+   * The direct connection being replaced by relay mode. It is only closed once
+   * the other device has answered: closing it first could reach that device
+   * before the proposal does, and look like this one had left.
+   */
+  private retiredLink: PeerLink | null = null;
+  /** Moving to relay mode while nothing is being sent: the page keeps showing "connected". */
+  private quietMove = false;
+  /** An accepted transfer is moving to relay mode: shown as connecting until it carries on. */
+  private resuming = false;
+  /** Receiver: the accepted transfer that was interrupted by the move. */
+  private interrupted: TransferSnapshot | null = null;
+  /** Receiver: the transfer that carries on, and the one whose files it repeats. */
+  private resumed: { id: string; from: string } | null = null;
+  /** A direct connection has worked in this session. */
+  private directWorked = false;
+  /** Repairs in a row that brought no file data across, and where the transfer stood. */
+  private deadRepairs = 0;
+  private bytesAtTrouble: { id: string | null; bytes: number } = { id: null, bytes: 0 };
   /** Signals that arrived before the peer connection they belong to exists. */
   private pendingSignals: SignalPayload[] = [];
   private peerSaidBye = false;
@@ -418,6 +471,7 @@ export class QuickSession {
   retryConnection(): void {
     if (!this.state.canRetry || !this.signaling) return;
     this.autoRetries = 0; // a fresh start: this attempt may recover on its own again
+    this.offerWhenReady = false;
     this.nextAttempt(false);
   }
 
@@ -428,7 +482,7 @@ export class QuickSession {
    */
   useRelay(): void {
     if (!this.state.canRelay || !this.signaling) return;
-    this.proposeRelay(false);
+    this.proposeRelay('chosen', { automatic: false });
   }
 
   /** Sender: replaces the selection that will be offered next. */
@@ -440,11 +494,22 @@ export class QuickSession {
 
   /** Sender: offers the selected files to the connected device. */
   send(): boolean {
-    const engine = this.engine;
-    if (!engine || !engine.ready || engine.busy || this.state.pendingFiles.length === 0)
-      return false;
-    if (this.state.role !== 'sender') return false;
     const files = this.state.pendingFiles;
+    if (this.state.role !== 'sender' || files.length === 0) return false;
+    if (this.quietMove) {
+      // The session is just moving to relay mode: the files go as soon as it's there.
+      this.offerWhenReady = true;
+      this.quietMove = false;
+      this.update({});
+      return true;
+    }
+    const engine = this.engine;
+    if (!engine || !engine.ready || engine.busy) return false;
+    if (this.shouldReturnToDirect(files)) {
+      this.offerWhenReady = true;
+      this.nextAttempt(true);
+      return true;
+    }
     engine.offer(files);
     this.offeredFiles = files;
     this.update({ pendingFiles: [] });
@@ -518,7 +583,7 @@ export class QuickSession {
     this.releasePeer();
     if (this.state.role === 'sender') {
       if (this.relayPossible()) {
-        this.proposeRelay(true);
+        this.proposeRelay('failed', { automatic: true });
         return true;
       }
       if (!mayRetry) return false;
@@ -547,15 +612,114 @@ export class QuickSession {
   }
 
   /** Relay mode would work from here: the server stores packages and the selection fits. */
-  private relayPossible(): boolean {
+  private relayPossible(files: File[] = this.state.pendingFiles): boolean {
     const setup = this.relaySetup;
     return (
       !!setup &&
       this.state.role === 'sender' &&
       !this.relayPending &&
       !(this.engine instanceof RelayEngine) &&
-      relayLimitProblem(this.state.pendingFiles, setup.limits) === null
+      relayLimitProblem(files, setup.limits) === null
     );
+  }
+
+  /**
+   * Relay mode can't carry this selection (it's over the storage limits), but
+   * a direct connection has worked in this session: worth another attempt.
+   */
+  private shouldReturnToDirect(files: File[]): boolean {
+    return (
+      this.engine instanceof RelayEngine &&
+      this.directWorked &&
+      !!this.relaySetup &&
+      relayLimitProblem(files, this.relaySetup.limits) !== null &&
+      !!this.signaling?.isOpen &&
+      this.attempt + 1 < MAX_CONNECTION_ATTEMPTS
+    );
+  }
+
+  /**
+   * The direct connection opened, but its path keeps failing (see
+   * PathTrouble). The sender decides, like after a failed attempt: move to
+   * relay mode when that's possible, unless the transfer is nearly through;
+   * otherwise let the repairs go on for as long as they get files across.
+   */
+  private handlePathTrouble(trouble: PathTrouble, link: PeerLink): void {
+    if (this.state.role !== 'sender') return; // the receiver follows the sender's lead
+    const transfer = isActive(this.state.transfer) ? this.state.transfer : null;
+    // One early drop with nothing under way may be a phone that switched apps for a moment.
+    if (trouble === 'early' && !transfer) return;
+
+    const last = this.bytesAtTrouble;
+    const bytes = transfer?.transferredBytes ?? 0;
+    const gained = bytes - (transfer && last.id === transfer.id ? last.bytes : 0);
+    this.bytesAtTrouble = { id: transfer?.id ?? null, bytes };
+
+    const files = transfer ? this.offeredFiles : this.state.pendingFiles;
+    if (this.signaling?.isOpen && this.relayPossible(files)) {
+      const left = transfer ? transfer.totalBytes - bytes : 0;
+      const nearlyThrough = trouble !== 'stuck' && gained > 0 && left <= gained * 2;
+      if (!nearlyThrough) this.moveToRelay(link);
+      return;
+    }
+    if (trouble === 'stuck') return; // the reconnect window decides
+    this.deadRepairs = gained > 0 ? 0 : this.deadRepairs + 1;
+    if (this.deadRepairs < MAX_DEAD_REPAIRS) return;
+    const diagnostics = link.diagnostics();
+    this.retireLink(link);
+    this.connectionFailed(diagnostics, false);
+  }
+
+  /** Sender: replaces a direct connection that keeps failing with relay mode. */
+  private moveToRelay(link: PeerLink): void {
+    const transfer = this.state.transfer;
+    const active = isActive(transfer);
+    this.retireLink(link);
+    this.resuming = transfer?.status === 'transferring';
+    this.quietMove = !active;
+    if (active) this.update(this.withdrawTransfer());
+    this.proposeRelay('unstable', {
+      automatic: true,
+      offer: active,
+      path: link.path ?? undefined,
+      waitMs: MOVE_WAIT_MS,
+    });
+  }
+
+  /** Takes back a transfer that can't finish on its connection; a sender can offer it again. */
+  private withdrawTransfer(): Partial<QuickState> {
+    if (!isActive(this.state.transfer)) return {};
+    return {
+      transfer: null,
+      rate: null,
+      ...(this.state.role === 'sender' ? { pendingFiles: this.offeredFiles } : {}),
+    };
+  }
+
+  /** Stops using a direct connection without closing it yet (see `retiredLink`). */
+  private retireLink(link: PeerLink): void {
+    this.closeRetiredLink();
+    this.clearTimer('hello');
+    this.clearTimer('quick-relay');
+    this.engine?.dispose();
+    this.engine = null;
+    this.peerLink = null;
+    this.retiredLink = link;
+    this.setTimer('retired-link', RETIRED_LINK_MS, () => this.closeRetiredLink());
+  }
+
+  private closeRetiredLink(): void {
+    this.clearTimer('retired-link');
+    this.retiredLink?.close();
+    this.retiredLink = null;
+  }
+
+  /** Forgets a move to relay mode that ended (it worked, failed, or the session starts over). */
+  private endMove(): void {
+    this.quietMove = false;
+    this.resuming = false;
+    this.interrupted = null;
+    this.clearTimer('resume');
   }
 
   /** Reports a failed attempt and keeps signaling (slowly) for a possible "Try again". */
@@ -564,7 +728,12 @@ export class QuickSession {
     this.clearTimer('auto-retry');
     this.clearTimer('recovery-wait');
     this.recoveryFailure = null;
-    this.update({ ...FRESH_CONNECTION, error: 'connection-failed', failure }, 'failed');
+    this.deadRepairs = 0;
+    this.endMove();
+    this.update(
+      { ...FRESH_CONNECTION, ...this.withdrawTransfer(), error: 'connection-failed', failure },
+      'failed',
+    );
     this.signaling?.setPace?.('standby');
     const generation = this.generation;
     this.setTimer('retry-window', RETRY_WINDOW_MS, () => {
@@ -616,15 +785,27 @@ export class QuickSession {
     return { cause: classifyFailure(diagnostics), diagnostics };
   }
 
-  /** Sender: proposes relay mode (half of the key agreement) and waits for the answer. */
-  private proposeRelay(automatic: boolean): void {
+  /**
+   * Sender: proposes relay mode (half of the key agreement) and waits for the
+   * answer. `offer`: send the selected files once it's up (default: if any
+   * are selected).
+   */
+  private proposeRelay(
+    reason: RelayReason,
+    {
+      automatic,
+      offer = this.state.pendingFiles.length > 0,
+      path,
+      waitMs = RELAY_WAIT_MS,
+    }: { automatic: boolean; offer?: boolean; path?: string; waitMs?: number },
+  ): void {
     const generation = this.generation;
     this.releasePeer(); // a direct attempt that is still trying
     this.clearTimer('retry-window');
     this.clearTimer('retry-wait');
     this.clearTimer('auto-retry');
     this.relayPending = true;
-    this.offerWhenRelayReady = this.state.pendingFiles.length > 0;
+    this.offerWhenReady = offer;
     this.signaling?.setPace?.('normal');
     this.update({ ...FRESH_CONNECTION, route: 'server', recovering: automatic }, 'connecting');
     createRelayKeyPair()
@@ -633,11 +814,12 @@ export class QuickSession {
         this.relayKeys = keys;
         this.signaling?.send({
           type: 'signal',
-          payload: { kind: 'relay-hello', key: keys.publicKey },
+          payload: { kind: 'relay-hello', key: keys.publicKey, reason, path },
         });
-        this.setTimer('relay-wait', this.relaySetup?.answerTimeoutMs ?? RELAY_WAIT_MS, () => {
+        this.setTimer('relay-wait', this.relaySetup?.answerTimeoutMs ?? waitMs, () => {
           if (generation !== this.generation || !this.relayPending) return;
           this.relayPending = false;
+          this.endMove();
           this.signaling?.setPace?.('standby');
           this.update({ ...FRESH_CONNECTION, error: 'relay-unanswered' }, 'failed');
           this.announceGaveUp();
@@ -646,6 +828,7 @@ export class QuickSession {
       .catch(() => {
         if (generation !== this.generation) return;
         this.relayPending = false;
+        this.endMove();
         this.update({ ...FRESH_CONNECTION, error: 'internal' }, 'failed');
       });
   }
@@ -673,6 +856,7 @@ export class QuickSession {
     client.onClose((reason) => {
       if (generation !== this.generation) return;
       this.signaling = null;
+      this.abandonMove();
       if (this.engine instanceof RelayEngine) {
         this.handlePeerGone(); // relay mode can't go on without signaling
         return;
@@ -869,6 +1053,7 @@ export class QuickSession {
       'relay-wait',
       'auto-retry',
       'recovery-wait',
+      'relay-idle',
     ] as const)
       this.clearTimer(timer);
     this.pendingSignals = [];
@@ -880,7 +1065,8 @@ export class QuickSession {
     this.relayPending = false;
     this.relayPeerKey = null;
     this.pendingRelayMessages = [];
-    this.offerWhenRelayReady = false;
+    this.offerWhenReady = false;
+    this.forgetConnectionHistory();
     const offered = this.state.transfer?.direction === 'outgoing' ? this.offeredFiles : [];
     this.signaling?.setPace?.('normal');
     this.update(
@@ -934,6 +1120,9 @@ export class QuickSession {
       return;
     }
     const isOffer = payload.kind === 'description' && payload.description.type === 'offer';
+    // A repair of the connection that relay mode is replacing (or has replaced) comes too late.
+    const replaced = this.relayPending || this.engine instanceof RelayEngine;
+    if (attempt === this.attempt && replaced) return;
     if (isOffer && (attempt > this.attempt || !this.peerLink) && this.canStartAttempt(attempt)) {
       // The host started a new attempt (on its own, or after "Try again" on either device).
       this.followAttempt(attempt, payload);
@@ -976,7 +1165,10 @@ export class QuickSession {
    */
   private handleSenderGaveUp(attempt: number): void {
     if (this.state.role !== 'receiver' || attempt < this.attempt) return;
-    if (this.linkPhase !== 'connecting' && this.linkPhase !== 'peer-connected') return;
+    // Also over a connection that had opened, but whose path kept failing.
+    const abandoned = this.linkPhase === 'connected' && this.peerLink?.unreliable === true;
+    if (this.linkPhase !== 'connecting' && this.linkPhase !== 'peer-connected' && !abandoned)
+      return;
     if (this.engine instanceof RelayEngine || this.relayPeerKey) return;
     const diagnostics = this.peerLink?.diagnostics() ?? this.recoveryFailure?.diagnostics;
     this.showFailure(
@@ -993,7 +1185,11 @@ export class QuickSession {
     this.clearTimer('retry-wait');
     this.clearTimer('auto-retry');
     this.clearTimer('recovery-wait');
+    this.clearTimer('relay-idle');
     this.recoveryFailure = null;
+    this.relayPeerKey = null; // relay mode, if it was in use, gives way to this attempt
+    this.deadRepairs = 0;
+    this.endMove();
     this.attempt = attempt;
     this.signaling?.setPace?.('normal');
     this.update(
@@ -1051,7 +1247,7 @@ export class QuickSession {
       if (this.linkPhase !== 'connecting' && this.linkPhase !== 'peer-connected') return;
       if (!this.options.preferRelayWhenSlow?.() || !this.relayPossible()) return;
       if (!this.signaling?.isOpen || !this.state.peer || this.engine?.busy) return;
-      this.proposeRelay(true);
+      this.proposeRelay('slow', { automatic: true });
     });
   }
 
@@ -1063,13 +1259,19 @@ export class QuickSession {
         this.autoRetries = 0;
         this.clearTimer('hello');
         if (link) {
+          this.directWorked = true;
           this.signaling?.setPace?.('quiet');
           this.update({}, 'connected');
           void link.route().then((route) => {
             if (generation === this.generation && this.peerLink === link) this.update({ route });
           });
         } else {
-          this.signaling?.setPace?.('standby');
+          // The first offer is probably about to come; idle only if it doesn't.
+          this.signaling?.setPace?.('normal');
+          this.setTimer('relay-idle', RELAY_ATTENTIVE_MS, () => {
+            if (generation === this.generation && this.engine instanceof RelayEngine)
+              if (!this.engine.busy) this.signaling?.setPace?.('standby');
+          });
           this.update({ route: 'server' }, 'connected');
         }
         this.maybeAutoOffer();
@@ -1080,6 +1282,21 @@ export class QuickSession {
         return;
       case 'transfer': {
         const transfer = event.transfer;
+        if (
+          this.interrupted &&
+          transfer.direction === 'incoming' &&
+          transfer.status === 'offered'
+        ) {
+          const interrupted = this.interrupted;
+          this.endMove();
+          if (sameOffer(interrupted, transfer)) {
+            // The files that were accepted before the move: carry on without asking again.
+            this.resumed = { id: transfer.id, from: interrupted.id };
+            this.engine?.accept(transfer.id);
+            return;
+          }
+        }
+        if (transfer.status !== 'awaiting-acceptance') this.resuming = false;
         if (
           !this.filesMoved &&
           (transfer.status === 'transferring' || transfer.status === 'completed')
@@ -1102,6 +1319,14 @@ export class QuickSession {
         return;
       }
       case 'file-received':
+        // A file that had arrived completely before the move is already in the list.
+        if (
+          this.resumed?.id === event.file.transferId &&
+          this.state.received.some(
+            (file) => file.transferId === this.resumed?.from && file.index === event.file.index,
+          )
+        )
+          return;
         this.update({ received: [...this.state.received, event.file] });
         return;
       case 'peer-bye':
@@ -1115,12 +1340,16 @@ export class QuickSession {
 
   private createPeerLink(isOfferer: boolean, generation: number): PeerLink {
     const attempt = this.attempt;
-    const current = () => generation === this.generation && attempt === this.attempt;
+    // Not for a link that was replaced: it only waits to be closed (see `retiredLink`).
+    const current = () =>
+      generation === this.generation && attempt === this.attempt && this.retiredLink !== link;
     const link: PeerLink = new PeerLink({
       iceServers: this.iceServers,
       isOfferer,
       attempt,
-      sendSignal: (payload) => this.signaling?.send({ type: 'signal', payload }),
+      sendSignal: (payload) => {
+        if (this.retiredLink !== link) this.signaling?.send({ type: 'signal', payload });
+      },
       onOpen: () => {
         if (!current()) return;
         this.engine?.start();
@@ -1146,6 +1375,9 @@ export class QuickSession {
         // Restart offers and answers should travel fast; afterwards signaling idles again.
         this.signaling?.setPace?.(reconnecting ? 'normal' : 'quiet');
         this.update({ reconnecting });
+      },
+      onUnstable: (trouble) => {
+        if (current()) this.handlePathTrouble(trouble, link);
       },
     });
     return link;
@@ -1184,8 +1416,9 @@ export class QuickSession {
    * (from the sender) or an answer to one (from the receiver, `reply` naming
    * the proposal). A receiver answers with its own half and is ready; a
    * sender completes the proposal it made — also when the answer comes late.
-   * A receiver accepts a new proposal at any time (the sender started over),
-   * unless a transfer is running.
+   * A receiver accepts a new proposal at any time (the sender started over, or
+   * the direct connection keeps failing, maybe in the middle of a transfer),
+   * unless a transfer is running in relay mode already.
    */
   private async handleRelayHello(peerKey: string, reply: string | null): Promise<void> {
     const generation = this.generation;
@@ -1194,7 +1427,9 @@ export class QuickSession {
     if (!setup || !sessionId) return; // no relay here: the sender's proposal times out
     try {
       if (this.state.role === 'receiver') {
-        if (reply || peerKey === this.relayPeerKey || this.engine?.busy) return;
+        const relaying = this.engine instanceof RelayEngine && this.engine.busy;
+        if (reply || this.seenRelayKeys.has(peerKey) || relaying) return;
+        this.seenRelayKeys.add(peerKey);
         this.relayPeerKey = peerKey;
         const own = await createRelayKeyPair();
         const key = await deriveRelayKey(own, peerKey, {
@@ -1229,7 +1464,22 @@ export class QuickSession {
 
   private startRelay(key: CryptoKey, side: RelaySide, setup: RelaySetup): void {
     const generation = this.generation;
+    const transfer = this.state.transfer;
+    if (side === 'receiver' && transfer?.status === 'transferring') {
+      // The sender offers these files again in a moment.
+      this.interrupted = transfer;
+      this.resuming = true;
+    }
+    if (this.resuming)
+      this.setTimer('resume', RESUME_WAIT_MS, () => {
+        this.endMove();
+        this.update({});
+      });
+    // Nothing is being sent: this device keeps showing "connected", like the sender.
+    if (side === 'receiver') this.quietMove = this.linkPhase === 'connected' && !isActive(transfer);
+    this.deadRepairs = 0;
     this.releasePeer();
+    this.closeRetiredLink();
     this.clearTimer('retry-window');
     this.clearTimer('retry-wait');
     this.clearTimer('relay-wait');
@@ -1247,11 +1497,12 @@ export class QuickSession {
       onEvent: (event) => this.handleEngineEvent(event, generation),
     });
     this.engine = engine;
-    this.update({ ...FRESH_CONNECTION, route: 'server' }, 'connecting');
+    this.update({ ...FRESH_CONNECTION, ...this.withdrawTransfer(), route: 'server' }, 'connecting');
     const early = this.pendingRelayMessages;
     this.pendingRelayMessages = [];
     for (const message of early) engine.handleMessage(message.seq, message.data);
-    engine.start();
+    engine.start(); // ready at once: relay mode has no handshake of its own
+    this.quietMove = false;
   }
 
   /**
@@ -1278,8 +1529,8 @@ export class QuickSession {
 
   private maybeAutoOffer(): void {
     if (this.state.role !== 'sender' || this.linkPhase !== 'connected') return;
-    if (this.offerWhenRelayReady && this.engine instanceof RelayEngine) {
-      this.offerWhenRelayReady = false;
+    if (this.offerWhenReady) {
+      this.offerWhenReady = false;
       this.send();
       return;
     }
@@ -1314,9 +1565,20 @@ export class QuickSession {
     this.relayPending = false;
     this.relayPeerKey = null;
     this.pendingRelayMessages = [];
-    this.offerWhenRelayReady = false;
+    this.offerWhenReady = false;
+    this.forgetConnectionHistory();
     this.generation += 1;
     return this.generation;
+  }
+
+  /** Another device (or session) starts with a clean slate. */
+  private forgetConnectionHistory(): void {
+    this.endMove();
+    this.closeRetiredLink();
+    this.resumed = null;
+    this.directWorked = false;
+    this.deadRepairs = 0;
+    this.bytesAtTrouble = { id: null, bytes: 0 };
   }
 
   private teardown(sayGoodbye: boolean): void {
@@ -1324,6 +1586,7 @@ export class QuickSession {
     this.timers.clear();
     if (sayGoodbye) this.engine?.sayGoodbye();
     if (this.signaling?.isOpen) this.signaling.send({ type: 'leave-session' });
+    this.closeRetiredLink();
     this.releasePeer();
     this.closeSignaling();
   }
@@ -1366,13 +1629,27 @@ export class QuickSession {
   private closeSignaling(): void {
     this.signaling?.close();
     this.signaling = null;
+    this.abandonMove();
+  }
+
+  /** Without signaling, a proposal of relay mode can't be answered any more. */
+  private abandonMove(): void {
+    this.relayPending = false;
+    this.clearTimer('relay-wait');
+    this.endMove();
+    this.closeRetiredLink();
   }
 
   private update(patch: Partial<QuickState>, linkPhase?: LinkPhase): void {
     if (this.disposed) return;
     if (linkPhase) this.linkPhase = linkPhase;
     const next: QuickState = { ...this.state, ...patch };
-    next.phase = derivePhase(this.linkPhase, next.transfer);
+    // Moving to relay mode while nothing is being sent isn't worth showing.
+    const quiet = this.quietMove && this.linkPhase === 'connecting';
+    next.phase = derivePhase(quiet ? 'connected' : this.linkPhase, next.transfer);
+    // An accepted transfer that moves isn't new to anyone: no "waiting for …" in between.
+    if (this.resuming && (next.phase === 'connected' || next.phase === 'awaiting-acceptance'))
+      next.phase = 'connecting';
     next.recovering =
       next.recovering && (this.linkPhase === 'connecting' || this.linkPhase === 'peer-connected');
     const failedToConnect =

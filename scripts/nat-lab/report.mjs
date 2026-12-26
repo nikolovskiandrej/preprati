@@ -10,9 +10,10 @@ const read = (role) => {
 const host = read('host');
 const guest = read('guest');
 
+const hostSends = !!host?.sentSha256;
 for (const [label, result] of [
-  ['A (receiving host)', host],
-  ['B (sending guest) ', guest],
+  [hostSends ? 'A (sending host)   ' : 'A (receiving host)', host],
+  [hostSends ? 'B (receiving guest)' : 'B (sending guest) ', guest],
 ]) {
   if (!result) {
     console.log(`  ${label}: no result`);
@@ -31,7 +32,9 @@ for (const [label, result] of [
       console.log(`      ICE #${index + 1}:\n        ${log.join('\n        ')}`),
     );
 }
-if (host?.receivedSha256 && guest?.sentSha256)
+const received = host?.receivedSha256 ?? guest?.receivedSha256;
+const sent = host?.sentSha256 ?? guest?.sentSha256;
+if (received && sent)
   console.log(
-    `  file: ${host.receivedSha256 === guest.sentSha256 ? 'byte-identical (SHA-256 match)' : 'CORRUPTED (SHA-256 mismatch)'}`,
+    `  file: ${received === sent ? 'byte-identical (SHA-256 match)' : 'CORRUPTED (SHA-256 mismatch)'}`,
   );

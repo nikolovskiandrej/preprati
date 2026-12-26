@@ -51,6 +51,13 @@ const AttemptSchema = z.number().int().min(0).max(1_000);
 /** A raw P-256 public key (65 bytes), base64url without padding. */
 const RelayKeySchema = z.string().regex(/^[A-Za-z0-9_-]{87}$/);
 
+/**
+ * Why a sender proposes relay mode: the direct attempt `failed`, it was too
+ * `slow` to open, the path opened but was `unstable`, or the user `chosen` it.
+ */
+export const RelayReasonSchema = z.enum(['failed', 'slow', 'unstable', 'chosen']);
+export type RelayReason = z.infer<typeof RelayReasonSchema>;
+
 /** Ciphertext of one relay control message: base64url of IV ‖ AES-GCM ciphertext ‖ tag. */
 export const RELAY_MESSAGE_MAX_CHARS = 48_000;
 const RelayDataSchema = z
@@ -88,12 +95,20 @@ export const SignalPayloadSchema = z.discriminatedUnion('kind', [
   /**
    * Relay mode: the sending device proposes it with its half of an ECDH key
    * agreement; the receiving device answers with its own half, naming the
-   * proposal it answers (`reply`: the sender's key).
+   * proposal it answers (`reply`: the sender's key). A proposal may say why
+   * (`reason`) and, when a direct path was in use, of what kind (`path`:
+   * candidate types such as "host/prflx", never addresses) — for the server's
+   * log only; the other device doesn't use them.
    */
   z.object({
     kind: z.literal('relay-hello'),
     key: RelayKeySchema,
     reply: RelayKeySchema.optional(),
+    reason: RelayReasonSchema.optional(),
+    path: z
+      .string()
+      .regex(/^[a-z]{1,8}\/[a-z]{1,8}$/)
+      .optional(),
   }),
   /** Relay mode: control message number `seq` from one device, encrypted end to end. */
   z.object({

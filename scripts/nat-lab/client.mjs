@@ -2,13 +2,14 @@
 // receiving host or the sending guest, and records what happened and what the
 // app told the user. Runs inside a lab container's network namespace (see lab.sh).
 //
-//   node client.mjs <host|guest> <app url> <tag> [timeout s] [payload MB] [retry|relay]
+//   node client.mjs <host|guest> <app url> <tag> [timeout s] [payload MB] [retry|send]
 //
 // Nobody presses anything to get connected: when a direct attempt fails, the
 // app recovers on its own (relay mode, or one more attempt), and the devices
 // record whether an error was ever shown on the way. With "retry": after the
 // failure is finally shown, wait for <dir>/go-retry-<tag>, then the guest
-// presses "Try again". Each device writes <dir>/recovering-<tag>-<role> when
+// presses "Try again". With "send" the host sends instead: it chooses a file on
+// /send, and the guest opens its link and accepts. Each device writes <dir>/recovering-<tag>-<role> when
 // it first recovers from a failed attempt (data-recovering on the live panel). Files are exchanged through <dir>
 // (LAB_DIR, default /tmp: the lab's shared results directory inside the
 // container).
@@ -39,7 +40,10 @@ const browser = await chromium.launch({
     `--unsafely-treat-insecure-origin-as-secure=${base}`,
   ],
 });
-const context = await browser.newContext({ acceptDownloads: true });
+const context = await browser.newContext({
+  acceptDownloads: true,
+  permissions: ['clipboard-read', 'clipboard-write'],
+});
 // Keep an ICE log (candidates, states) for the report.
 await context.addInitScript(() => {
   const Native = window.RTCPeerConnection;
@@ -70,7 +74,11 @@ const page = await context.newPage();
 
 // The app shows one status and never narrates the path; the live panel exposes it for
 // diagnostics (data-route: direct, relay = TURN, server = relay mode; data-recovering).
-const connected = page.getByText(/Waiting for files from|Choose the files to send to/).first();
+// A quick sender's offer replaces "Waiting for files from" within a moment: "Accept" counts too.
+const connected = page
+  .getByText(/Waiting for files from|Choose the files to send to/)
+  .or(page.getByRole('button', { name: 'Accept' }))
+  .first();
 const failure = page.getByText(/Couldn’t connect the devices|Disconnected/).first();
 const recovering = page.locator('[data-recovering="true"]').first();
 const ROUTE_NAMES = {
@@ -150,9 +158,12 @@ async function connect() {
   return outcome;
 }
 
-async function receive(route) {
+async function receive() {
   await page.getByRole('button', { name: 'Accept' }).click({ timeout: 60_000 });
+  mark('accepted');
   await page.getByText(/1 file received from/).waitFor({ timeout: 180_000 });
+  // The route can change on the way (a direct path that keeps failing gives way to storage).
+  const route = await routeName();
   const download = page.waitForEvent('download');
   await page
     .getByRole('button', { name: /^Save: / })
@@ -161,7 +172,7 @@ async function receive(route) {
   const bytes = readFileSync(await (await download).path());
   result.receivedSha256 = createHash('sha256').update(bytes).digest('hex');
   mark('file received');
-  return `received the file ${route}`;
+  return `received the file ${route === 'Through preprati.' ? 'through preprati.' : `over a ${route.toLowerCase()}`}`;
 }
 
 function payload() {
@@ -172,20 +183,35 @@ function payload() {
   return file;
 }
 
+async function sent() {
+  await page.getByText(/Sent! 1 file delivered to/).waitFor({ timeout: 180_000 });
+  mark('file sent');
+  return (await routeName()) === 'Through preprati.'
+    ? `sent ${payloadMb} MB through preprati.`
+    : `sent ${payloadMb} MB`;
+}
+
 try {
   const codeFile = `${dir}/code-${tag}`;
-  if (role === 'host') {
+  if (mode === 'send' && role === 'host') {
+    await page.goto(`${base}/send`);
+    await page.locator('input[type=file]').setInputFiles(payload());
+    await page.getByTestId('copy-link').click({ timeout: 30_000 });
+    writeFileSync(codeFile, await page.evaluate(() => navigator.clipboard.readText()));
+    mark('link shown');
+    result.outcome = await sent();
+  } else if (mode === 'send') {
+    await waitForFile(codeFile, 60_000);
+    await page.goto(readFileSync(codeFile, 'utf8').trim());
+    result.outcome = await connect();
+    if (result.outcome.startsWith('connected')) result.outcome = await receive();
+  } else if (role === 'host') {
     await page.goto(`${base}/receive`);
     const code = page.getByTestId('pairing-code');
     await code.waitFor({ timeout: 20_000 });
     writeFileSync(codeFile, (await code.textContent()).replace('-', '').trim());
     result.outcome = await connect();
-    if (result.outcome.startsWith('connected')) {
-      const route = result.outcome.replace(/^connected \((.*)\)$/, '$1');
-      result.outcome = await receive(
-        route === 'Through preprati.' ? 'through preprati.' : `over a ${route.toLowerCase()}`,
-      );
-    }
+    if (result.outcome.startsWith('connected')) result.outcome = await receive();
   } else {
     await waitForFile(codeFile, 60_000);
     await page.goto(`${base}/j/${readFileSync(codeFile, 'utf8').trim()}`);
@@ -194,11 +220,7 @@ try {
       await page.locator('input[type=file]').setInputFiles(payload());
       await page.getByRole('button', { name: 'Send 1 file' }).click();
       writeFileSync(`${dir}/sending-${tag}`, '');
-      await page.getByText(/Sent! 1 file delivered to/).waitFor({ timeout: 180_000 });
-      result.outcome = result.outcome.includes('Through preprati.')
-        ? `sent ${payloadMb} MB through preprati.`
-        : `sent ${payloadMb} MB`;
-      mark('file sent');
+      result.outcome = await sent();
     }
   }
   if (result.outcome.startsWith('failed') && !result.said.includes(result.outcome))
@@ -207,6 +229,8 @@ try {
   result.outcome = `error: ${String(error.message).split('\n')[0]}`;
 }
 clearInterval(watcher);
+// Closing the page ends the session on the other device at once; let it see its own result first.
+await sleep(2_000);
 result.reconnecting = sawReconnecting;
 result.recovering = sawRecovering;
 result.showedError = sawFailure;

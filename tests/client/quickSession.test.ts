@@ -371,6 +371,59 @@ describe('QuickSession', () => {
     }
   });
 
+  /** The path dies within seconds of every repair; `bytes` of file data get across each time. */
+  async function flap(sender: ReturnType<typeof device>, times: number, bytes: number) {
+    for (let drop = 0; drop < times && sender.state.phase === 'transferring'; drop++) {
+      network.dropLinks();
+      network.restoreLinks();
+      await settle(2_000);
+      network.peers.forEach((pc) => pc.channel?.allow(bytes));
+      await settle(7_000);
+    }
+  }
+
+  async function startStalledTransfer(size: number) {
+    const { host, guest } = await pairDevices();
+    guest.session.setFiles([new File([new Uint8Array(size)], 'big.bin')]);
+    guest.session.send();
+    await settle();
+    network.peers.forEach((pc) => pc.channel?.allow(100_000));
+    host.session.accept();
+    await settle(6_000);
+    expect(guest.state.phase).toBe('transferring');
+    return { host, guest };
+  }
+
+  it('stops "reconnecting" when no repair gets anything across, and says so on both', async () => {
+    const { host, guest } = await startStalledTransfer(900_000);
+    const started = Date.now();
+    await flap(guest, 20, 0);
+    await settle(1_000);
+    // It used to go on for as long as the pages stayed open.
+    expect(Date.now() - started).toBeLessThan(60_000);
+    for (const side of [host, guest]) {
+      expect(side.state).toMatchObject({
+        phase: 'failed',
+        error: 'connection-failed',
+        reconnecting: false,
+      });
+    }
+    // The files are still selected, and the same session can be tried again.
+    expect(guest.state.pendingFiles.map((file) => file.name)).toEqual(['big.bin']);
+    guest.session.retryConnection();
+    await settle(500);
+    expect(guest.state.phase).toBe('connected');
+    expect(host.state.phase).toBe('connected');
+  });
+
+  it('keeps repairing for as long as every repair gets files across', async () => {
+    const { host, guest } = await startStalledTransfer(900_000);
+    await flap(guest, 20, 150_000);
+    expect(guest.state.phase).toBe('completed');
+    expect(host.state).toMatchObject({ phase: 'completed', error: null });
+    expect(host.state.received[0]!.blob.size).toBe(900_000);
+  });
+
   it('keeps the link usable when the connection is lost before anything was sent', async () => {
     const { host, guest } = await pairDevices();
     network.dropLinks();

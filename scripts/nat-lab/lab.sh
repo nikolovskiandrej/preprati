@@ -48,10 +48,13 @@ up() {
     -v /:/host:ro alpine chroot /host "$NODE_BIN" "$LAB/stun.mjs" 3478 >/dev/null
   if ! exists $P-turn; then
     docker run -d --name $P-turn --network $P-wan --ip 198.18.0.4 alpine sleep infinity >/dev/null
-    docker exec $P-turn apk add --no-cache -q coturn >/dev/null
+    # Without it, scenario 6 would quietly test relay mode instead: say so.
+    docker exec $P-turn apk add --no-cache -q coturn >/dev/null ||
+      docker exec $P-turn apk add --no-cache -q coturn >/dev/null ||
+      echo "coturn could not be installed: scenario 6 has no TURN relay" >&2
     docker exec -d $P-turn turnserver -n --listening-ip=198.18.0.4 --listening-port=3478 \
       --relay-ip=198.18.0.4 --external-ip=198.18.0.4 --min-port=49160 --max-port=49200 \
-      --use-auth-secret --static-auth-secret=lab-turn-secret --realm=lab --no-tls --no-dtls \
+      --use-auth-secret --static-auth-secret=lab-turn-secret --realm=lab --no-tls \
       --no-cli --fingerprint
   fi
   for side in a b; do
@@ -80,10 +83,13 @@ down() {
 exists() { docker inspect "$1" >/dev/null 2>&1; }
 net() { [ "$1" = a ] && echo 1 || echo 2; }
 
-# nat <a|b> <home|strict|no-udp>
+# nat <a|b> <home|strict|no-udp|cutoff>
 #   home    endpoint-independent mapping, filtered inbound (most home routers)
 #   strict  a new public port per destination ("symmetric", common on mobile networks)
 #   no-udp  UDP blocked outright (strict office/school/public Wi-Fi)
+#   cutoff  like home, but every UDP flow goes silent after CUTOFF_PACKETS packets: devices
+#           connect, lose the path within seconds, and each repair (a new flow) works only
+#           as briefly (seen in production as a repair every ~10 s, without end)
 nat() {
   local side=$1 mode=$2 n c=$P-nat-$1
   n=$(net "$side")
@@ -102,6 +108,8 @@ nat() {
     iptables -A FORWARD -i $wan -o $lan -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A INPUT -i $wan -p udp -m conntrack --ctstate NEW -j DROP"
   [ "$mode" = no-udp ] && docker exec $c iptables -I FORWARD 1 -i "$lan" -o "$wan" -p udp -j DROP
+  [ "$mode" = cutoff ] && docker exec $c iptables -I FORWARD 1 -p udp -m connbytes \
+    --connbytes "${CUTOFF_PACKETS:-40}:" --connbytes-dir both --connbytes-mode packets -j DROP
   true
 }
 
@@ -159,7 +167,7 @@ separate_networks() {
   true
 }
 
-# devices <tag> <payload MB> [retry]: starts both devices in the background.
+# devices <tag> <payload MB> [retry|send]: starts both devices in the background.
 devices() {
   local tag=$1
   rm -f "$RESULTS"/*-"$tag"* "$RESULTS"/code-"$tag"
@@ -196,7 +204,7 @@ offline() {
 report() { "$NODE_BIN" "$LAB/report.mjs" "$RESULTS" "$1" ${ICE:+--ice}; }
 
 scenarios() {
-  local list=${*:-1 2 3 4 5 6 7 8 9 10}
+  local list=${*:-1 2 3 4 5 6 7 8 9 10 11 12 13 14}
   for s in $list; do
     echo
     case $s in
@@ -243,6 +251,19 @@ scenarios() {
     10) echo "10. Offline delivery: A (home network) sends and shuts down; B (strict NAT) gets the files later"
        nat a home; nat b strict; throttle a 20mbit; throttle b 50mbit; server "${HTTP_SIGNALING[@]}"
        offline s10 12 ;;
+    11) echo "11. The direct path connects but dies within seconds, again after every repair"
+       nat a home; nat b cutoff; server "${HTTP_SIGNALING[@]}"
+       devices s11 8; wait_devices; report s11 ;;
+    12) echo "12. The same, with nothing to fall back to (no relay mode): it must end, not loop"
+       nat a home; nat b cutoff; server "${HTTP_SIGNALING[@]}" "${NO_RELAY_MODE[@]}"
+       devices s12 8; wait_devices; report s12 ;;
+    13) echo "13. The direct path dies in the middle of an accepted transfer, again after every repair"
+       nat a home; CUTOFF_PACKETS=4000 nat b cutoff; server "${HTTP_SIGNALING[@]}"
+       devices s13 40; wait_devices; report s13 ;;
+    14) echo "14. The same for a Send link: A sends (and stores a copy), B opens the link"
+       nat a home; CUTOFF_PACKETS=4000 nat b cutoff; throttle a 40mbit
+       server "${HTTP_SIGNALING[@]}"
+       devices s14 40 send; wait_devices; report s14 ;;
     *) echo "Unknown scenario $s" ;;
     esac
   done

@@ -13,6 +13,12 @@
  * the offerer renegotiates fresh candidates over signaling while the data
  * channel, and any transfer on it, stays open. Restarts are limited per drop
  * and bounded by `reconnectWindowMs`; after that the connection counts as lost.
+ *
+ * Knowing when to stop: a restart can succeed and the new path die again
+ * seconds later, over and over (seen in production: a repair every ~10 s for
+ * as long as the pages stayed open). Each repair looks like a recovery, so
+ * drops are counted across repairs and an unreliable path is reported
+ * (`onUnstable`); the session then moves the files another way.
  */
 import type { IceServerConfig, NegotiationPayload, SignalPayload } from '../../shared/signaling';
 import { CandidateLog, onSameNetwork, type ConnectionDiagnostics } from './diagnostics';
@@ -25,6 +31,15 @@ import { countIceServers, toRtcIceServers } from './iceConfig';
  */
 export type ConnectionRoute = 'direct' | 'relay' | 'server' | 'unknown';
 export type PeerFailure = 'ice-failed' | 'timeout';
+/**
+ * Why a path that had opened can't be relied on:
+ * - `early`: it dropped within seconds of opening;
+ * - `repeated`: it dropped again soon after an earlier drop;
+ * - `stuck`: the other device answered the repair, but no path came of it.
+ * Only reported once the other device has answered a repair, so a phone that
+ * locked its screen (and answers nothing) doesn't count against the path.
+ */
+export type PathTrouble = 'early' | 'repeated' | 'stuck';
 
 export interface PeerLinkOptions {
   iceServers: IceServerConfig[];
@@ -39,6 +54,8 @@ export interface PeerLinkOptions {
   onLost: () => void;
   /** The network path dropped and is being repaired (true), or works again (false). */
   onReconnecting?: (reconnecting: boolean) => void;
+  /** The path keeps failing (at most one `early`/`repeated` per drop); repairs carry on meanwhile. */
+  onUnstable?: (trouble: PathTrouble) => void;
   connectTimeoutMs?: number;
   /** Before the channel first opens: how long ICE may stay "disconnected". */
   disconnectGraceMs?: number;
@@ -52,13 +69,31 @@ export interface PeerLinkOptions {
 const MAX_RESTARTS_PER_DROP = 2;
 const RESTART_RETRY_MS = 8_000;
 /**
+ * Browsers call a path "disconnected" only after ~5 s of silence, so there is
+ * little left to wait for; the old path stays in use if it does come back.
+ */
+const RESTART_DELAY_MS = 1_000;
+/**
  * How long a dropped connection may take to come back. Generous on purpose:
  * a phone that briefly locks its screen or switches networks pauses the page,
  * and its transfer should survive that.
  */
 const RECONNECT_WINDOW_MS = 45_000;
+/**
+ * A path reported as dropped this soon after opening never proved itself:
+ * browsers need 5–7 s of silence to notice, so it worked for 2–4 s at most.
+ * Any later, a first drop is more likely a change of network, which one ICE
+ * restart repairs for good.
+ */
+const EARLY_DROP_MS = 9_000;
+/** Drops within this time of each other are one unreliable path, not separate incidents. */
+const DROP_WINDOW_MS = 60_000;
+/** Both devices can notice the same drop a few seconds apart; that is still one drop. */
+const SAME_DROP_MS = 4_000;
+/** After the other device answered a repair, how long a new path may take to work. */
+const STUCK_MS = 6_000;
 
-type TimerName = 'connect' | 'grace' | 'reconnect' | 'restart';
+type TimerName = 'connect' | 'grace' | 'reconnect' | 'restart' | 'stuck';
 
 export class PeerLink {
   readonly pc: RTCPeerConnection;
@@ -79,6 +114,13 @@ export class PeerLink {
   private restartInFlight = false;
   private restartsThisDrop = 0;
   private restarts = 0;
+  private openedAt = 0;
+  /** When the path dropped, for the drops of the last DROP_WINDOW_MS. */
+  private drops: number[] = [];
+  /** The drop that was last reported through `onUnstable`. */
+  private reportedDrop = 0;
+  /** Candidate types of the path in use, e.g. "host/prflx" (known once `route()` ran). */
+  private pathTypes: string | null = null;
   private signalChain: Promise<void> = Promise.resolve();
 
   constructor(options: PeerLinkOptions) {
@@ -121,6 +163,7 @@ export class PeerLink {
     this.channel.addEventListener('open', () => {
       if (this.closed || this.opened) return;
       this.opened = true;
+      this.openedAt = Date.now();
       this.clearTimer('connect');
       options.onOpen();
     });
@@ -193,6 +236,9 @@ export class PeerLink {
     if (payload.kind === 'description') {
       const { description } = payload;
       if (description.type === 'offer' && this.options.isOfferer) return; // never expected
+      const repairing = this.opened;
+      // The other device noticed a drop that this one hasn't (yet).
+      if (repairing && description.type === 'offer' && !this.reconnecting) this.noteDrop();
       await this.pc.setRemoteDescription(description);
       this.remoteDescriptionSet = true;
       const queued = this.pendingCandidates;
@@ -204,6 +250,7 @@ export class PeerLink {
         await this.pc.setLocalDescription(answer);
         this.sendLocalDescription();
       }
+      if (repairing) this.repairNegotiated();
       return;
     }
     if (!payload.candidate) return;
@@ -266,12 +313,24 @@ export class PeerLink {
         { candidateType?: string } | undefined;
       const remote = stats.get(pair.remoteCandidateId as string) as
         { candidateType?: string } | undefined;
+      if (local?.candidateType && remote?.candidateType)
+        this.pathTypes = `${local.candidateType}/${remote.candidateType}`;
       if (local?.candidateType === 'relay' || remote?.candidateType === 'relay') return 'relay';
       if (local?.candidateType || remote?.candidateType) return 'direct';
       return 'unknown';
     } catch {
       return 'unknown';
     }
+  }
+
+  /** The path has dropped more than once within the last minute. */
+  get unreliable(): boolean {
+    return this.drops.filter((at) => Date.now() - at < DROP_WINDOW_MS).length > 1;
+  }
+
+  /** The kind of path in use, e.g. "host/prflx" (no addresses), for the server's log. */
+  get path(): string | null {
+    return this.pathTypes;
   }
 
   /** Largest message the remote accepts, when the browser exposes it. */
@@ -325,12 +384,15 @@ export class PeerLink {
     if (this.reconnecting) return;
     this.reconnecting = true;
     this.restartsThisDrop = 0;
+    this.noteDrop();
     this.options.onReconnecting?.(true);
     this.setTimer('reconnect', this.options.reconnectWindowMs ?? RECONNECT_WINDOW_MS, () =>
       this.fail('lost'),
     );
     if (this.options.isOfferer) {
-      this.setTimer('restart', this.options.restartDelayMs ?? 2_500, () => this.restartIce());
+      this.setTimer('restart', this.options.restartDelayMs ?? RESTART_DELAY_MS, () =>
+        this.restartIce(),
+      );
     }
     // The answering side waits for the offerer's restart offer (see applySignal).
   }
@@ -339,7 +401,34 @@ export class PeerLink {
     this.reconnecting = false;
     this.clearTimer('reconnect');
     this.clearTimer('restart');
+    this.clearTimer('stuck');
     this.options.onReconnecting?.(false);
+  }
+
+  private noteDrop(): void {
+    const now = Date.now();
+    this.drops = this.drops.filter((at) => now - at < DROP_WINDOW_MS);
+    const last = this.drops.at(-1);
+    if (last === undefined || now - last >= SAME_DROP_MS) this.drops.push(now);
+  }
+
+  /**
+   * Offer and answer of a repair have been exchanged: the other device is
+   * there, so what keeps the two apart is the path. Reports it when it has a
+   * record of failing, or when this repair leads nowhere.
+   */
+  private repairNegotiated(): void {
+    if (this.closed) return;
+    this.setTimer('stuck', STUCK_MS, () => {
+      if (this.reconnecting) this.options.onUnstable?.('stuck');
+    });
+    const last = this.drops.at(-1);
+    if (last === undefined || last === this.reportedDrop) return;
+    const trouble: PathTrouble | null =
+      this.drops.length > 1 ? 'repeated' : last - this.openedAt < EARLY_DROP_MS ? 'early' : null;
+    if (!trouble) return;
+    this.reportedDrop = last;
+    this.options.onUnstable?.(trouble);
   }
 
   /** Offerer: renegotiates ICE (new credentials and candidates) on the same connection. */

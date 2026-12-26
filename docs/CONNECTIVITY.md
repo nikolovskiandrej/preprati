@@ -8,6 +8,13 @@ How Quick Transfer connects two devices — on different networks (home networks
 
 ## 1. Diagnosis
 
+### "It shows 'Reconnecting…' nonstop, and sending is really slow" (26 December 2026)
+
+- **What the logs showed.** The production log of the session: the devices connected directly in under a second, then renegotiated the connection every ~10 s (seven times in 70 s) until the user gave up. Signaling answered every ~0.5 s throughout, so both devices were online. Chrome needs 5–7 s of silence to report a dropped path, so each repair can only have worked for a few seconds before the path went silent again.
+- **The defect.** Each repair counted as a full recovery, so nothing ever noticed that the same path kept failing: the "up to two restarts, within 45 s" limits applied to one drop and started over with the next. And relay mode was only considered for a connection that had never opened. A path that opens and dies could therefore loop forever, and files moved only in the short moments it worked — which is also why it was so slow.
+- **Fixed:** drops are counted across repairs, and a path that keeps failing gives way to relay mode on its own, also in the middle of a transfer (§4). Where relay mode isn't possible, the session stops and says so instead of looping. In the NAT lab (scenario 11) an 8 MB file that never arrived within 3 minutes now arrives after 11–12 s.
+- **Not determined:** why the path between those two devices dies. The laptop was on a phone's personal hotspot at the time, which is a plausible reason but not a proven one; Chrome to Chrome on that laptop alone was stable. The `relay-proposed` log entry now records why a sender switched (`reason`) and the kind of path it left (`path`, e.g. `host/prflx`), so the next report can be read from the log.
+
 ### "The receiver can't connect if the sender turns off the phone" and "transfers feel slow" (31 October 2026)
 
 - **Offline delivery.** A Quick Transfer link was a live session: it could only deliver while the sending page was open and connected. A phone that was switched off — or just put the page to sleep — left the receiver with "session not found" or a connection that never came up. **Fixed:** sending now also stores an end-to-end encrypted copy as soon as files are chosen; the link carries it in its fragment, and a receiver whose live session can't bring the files gets the copy instead ([PROTOCOL.md §5](PROTOCOL.md#5-stored-copy-quick-transfer-links)). The sender's page says **File ready** — and only then that the phone may be switched off — once the server verified the upload.
@@ -87,6 +94,7 @@ Verified in the NAT lab (§8) with the production build in real Chrome:
 | Strict NAT                              | Strict NAT                                 | Not directly: **relay mode**, automatically, or the optional TURN relay · _lab 6_                                  |
 | A brief outage during the first attempt |                                            | The automatic second attempt connects **directly** · _lab 9_                                                       |
 | Network changes mid-transfer            |                                            | **Repaired** by ICE restart; the transfer continues · _lab 5_                                                      |
+| A path that opens but keeps dying       |                                            | **Relay mode**, automatically, also mid-transfer · _lab 11, 13, 14_                                                |
 | Moves to another network, retry         |                                            | **"Try again"** reconnects the same devices, no new code · _lab 4_                                                 |
 
 Relay mode works wherever both devices can open the website; it is limited by the size and budget of the temporary storage (§5).
@@ -119,7 +127,13 @@ Then:
 - **Send as a link instead** (a sender that joined a receiving device) appears when relay mode is no longer possible because the other device left — also when it left before the files got there. It moves the chosen files to Share Files without choosing them again. A sending host doesn't need it: its link already works later.
 - **Connection details** shows, without any addresses, what each device found: public address found or not, strict NAT detected, whether both are on the same network, whether a relay is set up, and how long the attempt ran.
 
-If an established connection drops, both devices show "Connection interrupted. Reconnecting…" while ICE restarts (up to two restarts per drop, within 45 s); after that the connection counts as lost. A page that comes back to the foreground (phones pause background pages) repairs a dropped connection right away, and while a session is live the app keeps a phone's screen on (Screen Wake Lock; released five minutes after the last visible change, and whenever the page is hidden).
+**A connection that opened but doesn't last** is handled the same way. If an established connection drops, both devices show "Connection interrupted. Reconnecting…" while ICE restarts (up to two restarts per drop, within 45 s); after that the connection counts as lost. The sender stops relying on the path and moves the session to relay mode when
+
+- it dropped within 9 s of opening, during a transfer (it never really worked: browsers need 5–7 s to notice);
+- it dropped again within a minute of the previous drop; or
+- the other device answered a repair, but no path came of it within 6 s.
+
+A transfer the receiver had accepted carries on by itself, starting over through storage; files that had already arrived completely are not listed twice. A transfer that is nearly through is left to finish on its repaired path. A single later drop is taken for what it usually is, a change of network, and only repaired. When relay mode isn't possible (files over its limits, no storage), repairs go on for as long as they get data across; after four in a row that don't, both devices show the failure with **Try again**. A page that comes back to the foreground (phones pause background pages) repairs a dropped connection right away, and while a session is live the app keeps a phone's screen on (Screen Wake Lock; released five minutes after the last visible change, and whenever the page is hidden).
 
 ### When your own network is the strict one
 
@@ -233,7 +247,7 @@ Every poll is one Vercel function call and about 4 Upstash Redis commands. The U
 | Recovering from a failed attempt        | 1.5 s (0.4 s while messages flow), at most ~30 s |
 | After a failure is shown                | 5 s, for at most 5 minutes ("Try again")         |
 | Devices connected directly              | 15 s (presence only; 0.4 s again during repairs) |
-| Relay mode, idle / offer pending        | 5 s / 1.5 s                                      |
+| Relay mode, idle / offer pending        | 5 s (1.5 s for the first 2 minutes) / 1.5 s      |
 | Relay mode, transfer running            | 1 s (progress reports)                           |
 
 Roughly: a 10-minute session costs about 600 commands (≈ 800 such sessions a month), and a session left open for 8 hours about 15,000. Before this change, connected sessions polled every 5 s, about three times as much. A relay transfer costs roughly 500–800 commands per minute of transfer for both devices together; the Blob write budget, not Redis, is what limits how much relay mode can be used.
@@ -247,7 +261,7 @@ Roughly: a 10-minute session costs about 600 commands (≈ 800 such sessions a m
 3. Check the badge: "Direct connection" means STUN worked across the two networks.
 4. If it can't connect directly, the files still arrive without any button in between — through relay mode (after ~6 s with a stored copy, ~18 s without) — and the page never says which way they went; the live panel's `data-route` attribute does (`direct`, `relay` for TURN, `server` for relay mode). "Connection details" is shown only if even that fails. To test direct connections specifically, try again after switching networks, a phone hotspot, a friend's network or another carrier.
 5. For a network change mid-transfer, start a large transfer on Wi-Fi, then turn Wi-Fi off on the phone. Expect "Reconnecting…" and then the transfer continuing.
-6. **To follow a session afterwards**, the server log has its lifecycle under one short tag: `npx vercel@63.1.2 logs --environment production --since 1h --json`, then look for `"msg":"signaling"` entries (`session-created`, `device-joined`, `recovery` with `step` `attempt-failed` / `relay-proposed` / `relay-accepted` / `retry` / `gave-up`, `peer-left`). They contain no ids, codes, labels or addresses.
+6. **To follow a session afterwards**, the server log has its lifecycle under one short tag: `npx vercel@63.1.2 logs --environment production --since 1h --json`, then look for `"msg":"signaling"` entries (`session-created`, `device-joined`, `recovery` with `step` `attempt-failed` / `relay-proposed` (with `reason`: `failed`, `slow`, `unstable` or `chosen`, and the kind of `path` that was in use) / `relay-accepted` / `retry` / `gave-up`, `peer-left`). They contain no ids, codes, labels or addresses.
 
 **Local development can't test this.** `npm run dev` and `npm run dev:lan` serve only your computer and your local network (with a self-signed certificate for phones). Devices on other networks can't reach that signaling server, even with STUN. Test cross-network behaviour against a public deployment (production or a Vercel preview deployment), not with temporary tunnel addresses written into configuration.
 
@@ -255,23 +269,28 @@ Roughly: a 10-minute session costs about 600 commands (≈ 800 such sessions a m
 
 ```bash
 scripts/nat-lab/lab.sh up          # networks, NAT routers, STUN ×2, coturn (all named preprati-lab-*)
-scripts/nat-lab/lab.sh scenarios   # 1–9 below, or e.g. `scenarios 2 5`
+scripts/nat-lab/lab.sh scenarios   # 1–14 below, or e.g. `scenarios 2 5`
 scripts/nat-lab/lab.sh down        # removes everything it created
 ```
 
-Results from 18 October 2026 (current code; every transferred file byte-identical; the lab server stores relay packages in `test-results/nat-lab/shares`). "No click" means nothing was pressed to get connected — only choosing and sending the file, and Accept; each device also records whether an error was ever on screen:
+Results from 18 October 2026, with 1–10 repeated (same outcomes) and 11–14 added on 26 December 2026 (every transferred file byte-identical; the lab server stores relay packages in `test-results/nat-lab/shares`). "No click" means nothing was pressed to get connected — only choosing and sending the file, and Accept; each device also records whether an error was ever on screen:
 
-| #   | Scenario                                                      | Result                                                                                                                                                           |
-| --- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Two home routers, HTTP signaling (as on Vercel)               | Direct connection after ~3 s; 2 MB transferred; no click                                                                                                         |
-| 2   | Home router ↔ strict NAT, no TURN                             | Direct attempt fails at ~18 s; relay mode by itself, "Through preprati." at 18.5 s, file received at 20.7 s; no error shown, no click (before: an error on both) |
-| 3   | UDP blocked on A                                              | A noticed first and told B; "Through preprati." at 19.4 s (33 s before B was told), file received at 22.4 s; no error, no click                                  |
-| 4   | No relay mode: strict NAT fails twice → B moves → "Try again" | Automatic second attempt fails too; both devices show the error together at 34.8 s; "Try again" reconnects directly in ~1.5 s, same session and code             |
-| 5   | A gets a new public address mid-transfer (30 MB, throttled)   | Both showed "Reconnecting…"; ICE restart reconnected; transfer completed                                                                                         |
-| 6   | Strict NAT on both sides, coturn configured                   | "Relayed connection", transfer completed                                                                                                                         |
-| 7   | Two home routers, WebSocket signaling (self-hosted server)    | Direct connection, transfer completed                                                                                                                            |
-| 8   | Both devices on one strict-NAT Wi-Fi that keeps them apart    | "Through preprati." by itself at 18.4 s, 3 MB received at 20.7 s, package deleted; no error, no click (before: an error on both at ~18 s, then a click)          |
-| 9   | No relay mode: B's network drops UDP during the first attempt | The automatic second attempt connected **directly** at 20.5 s; no error, no click                                                                                |
+| #   | Scenario                                                             | Result                                                                                                                                                           |
+| --- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Two home routers, HTTP signaling (as on Vercel)                      | Direct connection after ~3 s; 2 MB transferred; no click                                                                                                         |
+| 2   | Home router ↔ strict NAT, no TURN                                    | Direct attempt fails at ~18 s; relay mode by itself, "Through preprati." at 18.5 s, file received at 20.7 s; no error shown, no click (before: an error on both) |
+| 3   | UDP blocked on A                                                     | A noticed first and told B; "Through preprati." at 19.4 s (33 s before B was told), file received at 22.4 s; no error, no click                                  |
+| 4   | No relay mode: strict NAT fails twice → B moves → "Try again"        | Automatic second attempt fails too; both devices show the error together at 34.8 s; "Try again" reconnects directly in ~1.5 s, same session and code             |
+| 5   | A gets a new public address mid-transfer (30 MB, throttled)          | Both showed "Reconnecting…"; ICE restart reconnected; transfer completed                                                                                         |
+| 6   | Strict NAT on both sides, coturn configured                          | "Relayed connection", transfer completed                                                                                                                         |
+| 7   | Two home routers, WebSocket signaling (self-hosted server)           | Direct connection, transfer completed                                                                                                                            |
+| 8   | Both devices on one strict-NAT Wi-Fi that keeps them apart           | "Through preprati." by itself at 18.4 s, 3 MB received at 20.7 s, package deleted; no error, no click (before: an error on both at ~18 s, then a click)          |
+| 9   | No relay mode: B's network drops UDP during the first attempt        | The automatic second attempt connected **directly** at 20.5 s; no error, no click                                                                                |
+| 10  | Offline delivery: A sends and shuts down, B opens the link later     | The stored copy arrives without the sender                                                                                                                       |
+| 11  | The direct path dies within seconds, again after every repair (8 MB) | Relay mode by itself at ~9 s, received at 11–12 s; no error, no second "Accept" (before: never arrived, "Reconnecting…" in a loop)                               |
+| 12  | The same without relay mode                                          | Both devices show the failure after ~42 s, with "Try again"                                                                                                      |
+| 13  | The path dies in the middle of an accepted 40 MB transfer            | Carried on through relay mode, received at ~12 s; no error, no second "Accept"                                                                                   |
+| 14  | The same for a Send link (A stores a copy, 40 Mbit/s uplink)         | Repaired once, then relay mode with the stored copy, received at ~37 s; no error                                                                                 |
 
 The lab mounts the host filesystem read-only into its containers and chroots into it, to run the host's own Node and Chrome inside the lab's network namespaces as your user. Results land in `test-results/nat-lab/`.
 

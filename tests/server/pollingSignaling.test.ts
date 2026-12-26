@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryKv } from '../../src/server/kv';
+import { recoveryStep } from '../../src/server/signaling/events';
 import {
   PollingSignaling,
   type PollingConnection,
@@ -511,6 +512,18 @@ describe('PollingSignaling', () => {
       { type: 'signal', payload: message.payload },
     ]);
     expect(await host.poll()).toEqual([{ type: 'signal', payload: answer.payload }]);
+
+    // Why the sender switched is for the log: a kind of path, never an address.
+    const why = { kind: 'relay-hello', key, reason: 'unstable', path: 'host/prflx' };
+    expect(parse(why).payload).toEqual(why);
+    expect(recoveryStep(parse(why).payload)).toEqual({
+      step: 'relay-proposed',
+      reason: 'unstable',
+      path: 'host/prflx',
+    });
+    expect(recoveryStep(answer.payload)).toEqual({ step: 'relay-accepted' });
+    expect(() => parse({ ...why, path: '192.168.0.2/203.0.113.7' })).toThrow();
+    expect(() => parse({ ...why, reason: 'because' })).toThrow();
 
     expect(() => parse({ kind: 'relay-hello', key: 'short' })).toThrow();
     expect(() =>

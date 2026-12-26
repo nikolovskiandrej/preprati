@@ -638,7 +638,7 @@ export class RelayEngine implements FileTransport {
   }
 }
 
-function isActive(snapshot: TransferSnapshot | undefined): boolean {
+export function isActive(snapshot: TransferSnapshot | null | undefined): boolean {
   return (
     !!snapshot &&
     (snapshot.status === 'offered' ||
@@ -703,6 +703,26 @@ function fitOffer(id: string, files: OfferedFile[], totalBytes: number): RelayMe
       return message;
   }
   return null;
+}
+
+/**
+ * Whether `next` offers exactly the files of `previous`, in order — so a
+ * transfer the receiver already accepted can carry on another way without
+ * asking again. Names in `next` may have been shortened by `fitOffer`.
+ */
+export function sameOffer(previous: TransferSnapshot, next: TransferSnapshot): boolean {
+  return (
+    previous.files.length === next.files.length &&
+    previous.files.every((file, index) => {
+      const other = next.files[index]!;
+      const cut = other.name.indexOf('…');
+      return (
+        file.size === other.size &&
+        file.lastModified === other.lastModified &&
+        (file.name === other.name || (cut > 0 && file.name.startsWith(other.name.slice(0, cut))))
+      );
+    })
+  );
 }
 
 function shortenName(name: string, limit: number): string {

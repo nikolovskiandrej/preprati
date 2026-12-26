@@ -42,7 +42,12 @@ export function recoveryStep(payload: SignalPayload): Record<string, string | nu
     case 'gave-up':
       return { step: payload.kind, attempt: payload.attempt };
     case 'relay-hello':
-      return { step: payload.reply ? 'relay-accepted' : 'relay-proposed' };
+      if (payload.reply) return { step: 'relay-accepted' };
+      return {
+        step: 'relay-proposed',
+        ...(payload.reason ? { reason: payload.reason } : {}),
+        ...(payload.path ? { path: payload.path } : {}),
+      };
     default:
       return null;
   }

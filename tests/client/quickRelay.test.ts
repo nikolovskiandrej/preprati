@@ -38,6 +38,7 @@ describe('QuickSession relay mode', () => {
   });
   afterEach(() => {
     for (const session of sessions.splice(0)) session.dispose();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -287,6 +288,126 @@ describe('QuickSession relay mode', () => {
     await until(() => guest.state.phase === 'completed' && host.state.phase === 'completed');
     expect(await guest.state.received[0]!.blob.text()).toBe('stored before you scanned');
     expect(hostPhases).not.toContain('failed');
+  });
+
+  /** Two devices with a direct connection; `skew` moves the clock without waiting. */
+  async function directPair(hostRole: TransferRole, options: QuickSessionOptions = {}) {
+    network.canConnect = () => true;
+    let ahead = 0;
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + ahead);
+    const { host, guest } = await pair(hostRole, { host: options });
+    await until(() => host.state.route === 'direct' && guest.state.route === 'direct');
+    const [sender, receiver] = hostRole === 'sender' ? [host, guest] : [guest, host];
+    return { sender, receiver, skew: (ms: number) => void (ahead += ms) };
+  }
+
+  /** The path drops, and a repair would bring it back (for a moment). */
+  const dropPath = () => {
+    network.dropLinks();
+    network.restoreLinks();
+  };
+  const silenceAfter = (bytes: number) => network.peers.forEach((pc) => pc.channel?.allow(bytes));
+
+  const proposals = () =>
+    server.relayed.flatMap((m) =>
+      m.type === 'signal' && m.payload.kind === 'relay-hello' && !m.payload.reply
+        ? [m.payload]
+        : [],
+    );
+
+  for (const hostRole of ['receiver', 'sender'] as const) {
+    it(`carries an accepted transfer on through storage when its path dies (${hostRole} hosts)`, async () => {
+      const { sender, receiver } = await directPair(hostRole);
+      const notes = new File(['x'.repeat(20_000)], 'notes.txt');
+      const photo = new File([new Uint8Array(900_000).fill(7)], 'photo.jpg');
+      sender.session.setFiles([notes, photo]);
+      sender.session.send();
+      await until(() => receiver.state.phase === 'awaiting-acceptance');
+      silenceAfter(150_000); // the notes arrive, the photo doesn't
+      receiver.session.accept();
+      await until(() => receiver.state.received.length === 1);
+      const seen = { sender: phases(sender), receiver: phases(receiver) };
+
+      dropPath();
+      await until(() => sender.state.phase === 'completed' && receiver.state.phase === 'completed');
+      for (const side of [sender, receiver])
+        expect(side.state).toMatchObject({ route: 'server', error: null, reconnecting: false });
+      // Nobody is asked again, and no error or "waiting" shows on the way.
+      for (const seenPhases of Object.values(seen))
+        expect(new Set(seenPhases)).toEqual(new Set(['transferring', 'connecting', 'completed']));
+      // The file that had already arrived isn't listed twice.
+      expect(receiver.state.received.map((file) => file.name)).toEqual(['notes.txt', 'photo.jpg']);
+      expect(receiver.state.received[1]!.blob.size).toBe(900_000);
+      expect(storage.packages.size).toBe(0);
+      expect(network.peers.every((pc) => pc.closed)).toBe(true);
+      // The server's log can tell why, and over what kind of path, but no addresses.
+      expect(proposals()).toMatchObject([{ reason: 'unstable', path: 'srflx/srflx' }]);
+    });
+  }
+
+  it('asks once for files that were offered but not accepted when the path died', async () => {
+    const { sender, receiver } = await directPair('receiver');
+    sender.session.setFiles([new File(['abc'], 'a.txt')]);
+    sender.session.send();
+    await until(() => receiver.state.phase === 'awaiting-acceptance');
+    dropPath();
+    await until(
+      () => receiver.state.route === 'server' && receiver.state.phase === 'awaiting-acceptance',
+    );
+    receiver.session.accept();
+    await until(() => sender.state.phase === 'completed');
+    expect(receiver.state.received.map((file) => file.name)).toEqual(['a.txt']);
+  });
+
+  it('lets a transfer that is nearly through finish on its repaired path', async () => {
+    const { sender, receiver, skew } = await directPair('receiver');
+    sender.session.setFiles([new File([new Uint8Array(900_000)], 'photo.jpg')]);
+    sender.session.send();
+    await until(() => receiver.state.phase === 'awaiting-acceptance');
+    silenceAfter(650_000);
+    receiver.session.accept();
+    await new Promise((resolve) => setTimeout(resolve, 100)); // most of it arrives
+    skew(600); // progress is acknowledged every half second
+    silenceAfter(20_000);
+    await until(() => (sender.state.transfer?.transferredBytes ?? 0) > 600_000);
+    dropPath();
+    await until(() => sender.state.reconnecting);
+    await until(() => !sender.state.reconnecting);
+    silenceAfter(Number.POSITIVE_INFINITY);
+    await until(() => sender.state.phase === 'completed' && receiver.state.phase === 'completed');
+    expect(sender.state.route).toBe('direct');
+    expect(storage.secrets).toEqual([]);
+  });
+
+  it('moves an idle session whose path keeps dropping without showing it', async () => {
+    const { sender, receiver, skew } = await directPair('receiver');
+    const seen = [phases(sender), phases(receiver)];
+    skew(20_000);
+    dropPath();
+    await until(() => sender.state.reconnecting);
+    await until(() => !sender.state.reconnecting);
+    expect(sender.state.route).toBe('direct'); // one drop is no reason to leave
+    skew(10_000);
+    dropPath();
+    await until(() => sender.state.route === 'server' && receiver.state.route === 'server');
+    await until(() => receiver.state.phase === 'connected' && !sender.state.recovering);
+    expect(seen.flat().filter((phase) => phase !== 'connected')).toEqual([]);
+
+    sender.session.setFiles([new File(['later'], 'later.txt')]);
+    expect(sender.session.send()).toBe(true);
+    await until(() => receiver.state.phase === 'awaiting-acceptance');
+    receiver.session.accept();
+    await until(() => receiver.state.phase === 'completed' && sender.state.phase === 'completed');
+
+    // Too large for storage: worth another direct attempt, since one has worked before.
+    sender.session.setFiles([new File([new Uint8Array(3_000_000)], 'video.mp4')]);
+    expect(sender.session.send()).toBe(true);
+    await until(() => receiver.state.phase === 'awaiting-acceptance');
+    expect(receiver.state.route).toBe('direct');
+    receiver.session.accept();
+    await until(() => receiver.state.phase === 'completed');
+    expect(receiver.state.received.map((file) => file.name)).toEqual(['later.txt', 'video.mp4']);
   });
 
   it('without a stored copy, keeps waiting for the direct attempt', async () => {

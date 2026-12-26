@@ -6,7 +6,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent, TransferSnapshot } from '../../src/client/transfer/engine';
-import { RelayEngine, RelayStorageError, type RelayLimits } from '../../src/client/transfer/relay';
+import {
+  RelayEngine,
+  RelayStorageError,
+  sameOffer,
+  type RelayLimits,
+} from '../../src/client/transfer/relay';
 import {
   createRelayKeyPair,
   deriveRelayKey,
@@ -66,6 +71,32 @@ async function until(check: () => boolean, ms = 5_000): Promise<void> {
 
 const file = (name: string, content: string, type = 'text/plain') =>
   new File([content], name, { type, lastModified: 1_700_000_000_000 });
+
+describe('sameOffer', () => {
+  const offer = (...files: Array<[name: string, size: number, lastModified?: number]>) =>
+    ({
+      files: files.map(([name, size, lastModified = 1]) => ({ name, size, lastModified })),
+    }) as unknown as TransferSnapshot;
+
+  it('recognizes the files of an interrupted transfer, also under shortened names', () => {
+    const accepted = offer(['holiday-in-ohrid.jpg', 5], ['b.txt', 0]);
+    expect(sameOffer(accepted, offer(['holiday-in-ohrid.jpg', 5], ['b.txt', 0]))).toBe(true);
+    expect(sameOffer(accepted, offer(['holiday….jpg', 5], ['b.txt', 0]))).toBe(true);
+  });
+
+  it('takes anything else for a new offer, which needs its own "Accept"', () => {
+    const accepted = offer(['a.jpg', 5], ['b.txt', 9]);
+    for (const other of [
+      offer(['a.jpg', 5]),
+      offer(['b.txt', 9], ['a.jpg', 5]),
+      offer(['a.jpg', 6], ['b.txt', 9]),
+      offer(['a.jpg', 5, 2], ['b.txt', 9]),
+      offer(['c.jpg', 5], ['b.txt', 9]),
+      offer(['…', 5], ['b.txt', 9]),
+    ])
+      expect(sameOffer(accepted, other)).toBe(false);
+  });
+});
 
 describe('RelayEngine', () => {
   it('moves files through storage: offer, accept, upload, download, then deletes the package', async () => {

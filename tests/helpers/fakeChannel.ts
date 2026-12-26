@@ -20,6 +20,9 @@ export class FakeChannel implements ChannelLike {
   /** Optional hook to tamper with outgoing messages. */
   intercept: ((data: string | ArrayBuffer) => string | ArrayBuffer | null) | null = null;
 
+  /** Bytes that still get across before the path goes silent (they stay buffered from then on). */
+  private allowance = Number.POSITIVE_INFINITY;
+
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly queue: Array<{ data: string | ArrayBuffer; size: number }> = [];
   private flushing = false;
@@ -54,6 +57,12 @@ export class FakeChannel implements ChannelLike {
     this.listeners.get(type)?.delete(listener);
   }
 
+  /** Lets `bytes` more across, then nothing until the next call: a path that dies quietly. */
+  allow(bytes: number): void {
+    this.allowance = bytes;
+    if (this.queue.length > 0) this.schedule();
+  }
+
   /** Closes both ends, like a dropped connection. */
   close(): void {
     for (const side of [this, this.peer]) {
@@ -81,9 +90,10 @@ export class FakeChannel implements ChannelLike {
     if (this.readyState !== 'open' || !this.peer) return;
     let budget = this.bytesPerTick;
     const before = this.bufferedAmount;
-    while (this.queue.length > 0 && budget > 0) {
+    while (this.queue.length > 0 && budget > 0 && this.allowance > 0) {
       const message = this.queue.shift()!;
       budget -= message.size;
+      this.allowance -= message.size;
       this.bufferedAmount -= message.size;
       this.peer.emit('message', new MessageEvent('message', { data: message.data }));
       if (this.readyState !== 'open') return;
@@ -94,7 +104,7 @@ export class FakeChannel implements ChannelLike {
     ) {
       this.emit('bufferedamountlow', new Event('bufferedamountlow'));
     }
-    if (this.queue.length > 0) this.schedule();
+    if (this.queue.length > 0 && this.allowance > 0) this.schedule();
   }
 }
 
