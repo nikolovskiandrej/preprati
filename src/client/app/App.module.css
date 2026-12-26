@@ -2,6 +2,10 @@
   width: 100%;
 }
 
+.column {
+  padding-block: var(--space-4) var(--space-16);
+}
+
 .fallback {
   display: grid;
   place-items: center;
@@ -14,8 +18,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-4);
-  max-width: 34rem;
-  padding: var(--space-12) 0;
+  padding-block: var(--space-12);
 }
 
 .crash h1 {

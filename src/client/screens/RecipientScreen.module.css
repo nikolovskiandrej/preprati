@@ -4,46 +4,19 @@
   gap: var(--space-6);
   max-width: 46rem;
   margin: 0 auto;
-  padding-top: clamp(0.5rem, 0.2rem + 2vw, 2rem);
+  padding-top: clamp(0.25rem, -0.2rem + 2vw, 1.5rem);
 }
 
-.sheet {
-  --icon-accent: var(--accent-ink);
-  --line: var(--share-line);
-  --surface: var(--share-surface-soft);
-  --surface-sunken: rgba(255, 255, 255, 0.45);
-  --text-muted: var(--share-muted);
+.content {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: clamp(1.25rem, 0.9rem + 1.8vw, 2.25rem);
-  border-radius: var(--radius-panel);
-  background: var(--share-surface);
-  color: var(--share-text);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .sheet {
-    --surface-sunken: rgba(255, 247, 237, 0.07);
-  }
-}
-
-:root[data-theme='dark'] .sheet {
-  --surface-sunken: rgba(255, 247, 237, 0.07);
-}
-
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--share-muted);
 }
 
 .title {
-  font-size: clamp(1.75rem, 1.3rem + 2vw, 2.6rem);
-  letter-spacing: -0.035em;
+  /* "3 files ready to download" is long in Macedonian: smaller on phones. */
+  font-size: clamp(1.625rem, 1.2rem + 1.9vw, 2.75rem);
+  letter-spacing: -0.042em;
   line-height: 1.05;
 }
 
@@ -51,8 +24,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
+  margin-top: calc(-1 * var(--space-2));
   font-weight: 600;
-  color: var(--share-muted);
+  font-size: var(--text-md);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -61,13 +36,11 @@
   align-items: center;
   gap: var(--space-3);
   font-weight: 600;
-  color: var(--share-muted);
+  color: var(--text-muted);
 }
 
 .list {
-  padding: var(--space-1) var(--space-4);
-  border-radius: var(--radius-ticket);
-  background: var(--share-surface-soft);
+  border-block: 1px solid var(--line);
 }
 
 .fileError {
@@ -87,17 +60,17 @@
   align-items: flex-start;
   gap: var(--space-2);
   font-size: var(--text-sm);
-  color: var(--share-muted);
+  color: var(--text-muted);
 }
 
 .privacy svg {
+  flex: none;
   margin-top: 3px;
 }
 
 .errorText {
   max-width: 36rem;
   font-size: var(--text-lg);
-  color: var(--share-text);
 }
 
 .actions {
@@ -121,8 +94,8 @@
   align-items: center;
   min-height: 44px;
   padding: 0 0.2rem;
-  border-radius: 10px;
-  font-weight: 800;
+  border-radius: var(--radius-control);
+  font-weight: 700;
   color: var(--text);
   text-decoration-color: var(--tangerine);
   text-decoration-thickness: 2px;
@@ -134,5 +107,5 @@
   flex-direction: column;
   gap: var(--space-2);
   font-size: var(--text-sm);
-  color: var(--share-muted);
+  color: var(--text-muted);
 }

@@ -9,6 +9,7 @@ import { useLeaveWarning, useOwnedStore } from '../app/hooks';
 import { FlowHeader } from '../features/common/FlowHeader';
 import { InAppBrowserGate, useInAppBrowserGate } from '../features/common/InAppBrowserGate';
 import { describeQuickError } from '../features/quick/errors';
+import { quickFlight } from '../features/quick/flight';
 import {
   ConnectingStatus,
   IncomingOffer,
@@ -23,13 +24,13 @@ import {
 } from '../features/quick/panels';
 import { useSessionWakeLock } from '../features/quick/wakeLock';
 import { useI18n } from '../i18n';
-import { DownloadIcon, RetryIcon } from '../icons';
+import { RetryIcon } from '../icons';
 import { QuickSession, type QuickState } from '../transfer/quickSession';
 import { Button } from '../ui/Button';
 import styles from './QuickScreens.module.css';
 
 export default function ReceiveScreen() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [, navigate] = useLocation();
   const [session, state] = useOwnedStore<QuickState, QuickSession>(() => new QuickSession());
   const { config } = useConfig();
@@ -45,13 +46,14 @@ export default function ReceiveScreen() {
 
   const device = state?.peer?.label ?? t('common.unknownDevice');
   const host = typeof window !== 'undefined' ? window.location.host : '';
+  const flight = quickFlight({ state, role: 'receiver', t, locale });
   const live = renderLive();
 
   function renderLive(): { key: string; node: ReactNode } {
     if (gate.browser && gate.open) {
       return {
         key: 'in-app',
-        node: <InAppBrowserGate browser={gate.browser} onStay={gate.stay} tone="dark" />,
+        node: <InAppBrowserGate browser={gate.browser} onStay={gate.stay} />,
       };
     }
     if (!state || !session || phase === 'idle' || phase === 'creating-session') {
@@ -78,7 +80,7 @@ export default function ReceiveScreen() {
                   </Button>
                 ) : null}
                 {error.recovery === 'home' ? (
-                  <Button variant="inverse" onClick={() => navigate('/')}>
+                  <Button variant="dark" onClick={() => navigate('/')}>
                     {t('common.goHome')}
                   </Button>
                 ) : (
@@ -154,6 +156,7 @@ export default function ReceiveScreen() {
               rate={state.rate}
               device={device}
               onCancel={() => session.cancelTransfer()}
+              bar={!flight.progress}
             />
           ) : null,
         };
@@ -178,7 +181,6 @@ export default function ReceiveScreen() {
           key: phase,
           node: (
             <StatusBlock
-              icon={<DownloadIcon size={22} />}
               title={
                 phase === 'rejected'
                   ? t('quick.youDeclined')
@@ -199,9 +201,14 @@ export default function ReceiveScreen() {
 
   return (
     <div>
-      <FlowHeader title={t('quick.receiveTitle')} lead={t('quick.receiveLead')} mode="quick" />
+      <FlowHeader title={t('quick.receiveTitle')} lead={t('quick.receiveLead')} />
       <div className={styles.receive}>
-        <LivePanel stateKey={live.key} route={state?.route} recovering={state?.recovering}>
+        <LivePanel
+          stateKey={live.key}
+          flight={flight}
+          route={state?.route}
+          recovering={state?.recovering}
+        >
           {state?.reconnecting ? <ReconnectingNotice /> : null}
           {live.node}
         </LivePanel>

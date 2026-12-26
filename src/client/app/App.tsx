@@ -78,7 +78,8 @@ function Routes() {
             <AnimatePresence mode="wait" initial={false}>
               <m.div
                 key={location}
-                className={styles.screen}
+                // Home runs full width; every other screen sits in the content column.
+                className={location === '/' ? styles.screen : `container ${styles.column}`}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, transition: { duration: 0.1 } }}
@@ -108,7 +109,7 @@ function Routes() {
 
 function ScreenFallback() {
   return (
-    <div className={styles.fallback}>
+    <div className={`container ${styles.fallback}`}>
       <Spinner size={22} />
     </div>
   );
@@ -133,7 +134,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
 function CrashScreen() {
   const { t } = useI18n();
   return (
-    <div className={styles.crash} role="alert">
+    <div className={`container ${styles.crash}`} role="alert">
       <h1>{t('errors.title')}</h1>
       <p>{t('errors.internal')}</p>
       <Button variant="dark" onClick={() => window.location.reload()}>

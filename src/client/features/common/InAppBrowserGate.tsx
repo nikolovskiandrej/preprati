@@ -8,7 +8,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
-import { CopyIcon, GlobeIcon, InfoIcon } from '../../icons';
+import { CopyIcon, GlobeIcon } from '../../icons';
 import { copyText } from '../../lib/clipboard';
 import { detectInAppBrowser, externalBrowserUrl, type InAppBrowser } from '../../lib/inAppBrowser';
 import { Button, buttonClass } from '../../ui/Button';
@@ -46,12 +46,9 @@ export function useInAppBrowserGate(): {
 export function InAppBrowserGate({
   browser,
   onStay,
-  tone,
 }: {
   browser: InAppBrowser;
   onStay: () => void;
-  /** `dark` on the charcoal Quick Transfer panel, `light` on the share page. */
-  tone: 'dark' | 'light';
 }) {
   const { t } = useI18n();
   const { notify } = useToast();
@@ -68,11 +65,8 @@ export function InAppBrowserGate({
   };
 
   return (
-    <div className={`${styles.gate} ${tone === 'dark' ? styles.dark : styles.light}`}>
+    <div className={styles.gate}>
       <div className={styles.head} role="alert">
-        <span className={styles.icon} aria-hidden="true">
-          <InfoIcon size={22} />
-        </span>
         <div>
           <p className={styles.title}>{t('inApp.title')}</p>
           <p className={styles.body}>
@@ -93,7 +87,7 @@ export function InAppBrowserGate({
           </a>
         ) : null}
         <Button
-          variant={external ? (tone === 'dark' ? 'inverse' : 'ghost') : 'primary'}
+          variant={external ? 'ghost' : 'primary'}
           size="lg"
           icon={CopyIcon}
           onClick={() => void copy()}

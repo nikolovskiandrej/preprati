@@ -12,15 +12,13 @@ export function FilePicker({
   onFiles,
   compact = false,
   disabled = false,
-  buttonVariant = 'dark',
-  surface = 'light',
+  buttonVariant = 'primary',
 }: {
   onFiles: (files: File[]) => void;
   /** Show only an "Add files" button (files already selected). */
   compact?: boolean;
   disabled?: boolean;
   buttonVariant?: ButtonVariant;
-  surface?: 'light' | 'dark';
 }) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -98,7 +96,7 @@ export function FilePicker({
 
   return (
     <div
-      className={`${styles.zone} ${surface === 'dark' ? styles.onDark : ''} ${dragging ? styles.dragging : ''}`}
+      className={`${styles.zone} ${dragging ? styles.dragging : ''}`}
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -107,7 +105,7 @@ export function FilePicker({
     >
       {input}
       <span className={styles.glyph} aria-hidden="true">
-        <UploadIcon size={28} />
+        <UploadIcon size={26} />
       </span>
       <p className={styles.title} aria-hidden="true">
         {dragging ? t('files.dropActive') : t('files.dropTitle')}

@@ -35,6 +35,12 @@ export function Dialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const sheet = useMediaQuery('(max-width: 640px)');
   const reduce = useReducedMotion();
+  // Read through a ref: a caller that re-renders (a new onClose) must not re-run the
+  // effect below, which would move focus back to the start of the open dialog.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -51,7 +57,7 @@ export function Dialog({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && dismissible) {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !panelRef.current) return;
@@ -74,7 +80,7 @@ export function Dialog({
       document.body.style.overflow = overflow;
       previouslyFocused?.focus?.();
     };
-  }, [open, dismissible, onClose]);
+  }, [open, dismissible]);
 
   const panelMotion = reduce
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }

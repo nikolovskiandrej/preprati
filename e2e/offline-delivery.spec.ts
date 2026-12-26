@@ -69,11 +69,12 @@ test.describe('Delivery after the sender has gone', () => {
     await phone.page.locator('input[type=file]').setInputFiles(file);
     // While it uploads, the page asks to stay; "you can turn off your phone" comes only after.
     await expect(phone.page.getByTestId('copy-status')).toBeVisible();
-    const link = await copiedLink(phone.page);
     await expect(phone.page.getByText('File ready')).toBeVisible({ timeout: 30_000 });
     await expect(
       phone.page.getByText(/You can close preprati\. or turn off your phone/),
     ).toBeVisible();
+    // Copied once ready: what the copy message says depends on the state at the tap.
+    const link = await copiedLink(phone.page);
     await expect(
       phone.page.getByText(/Anyone with this link can download the files until/),
     ).toBeVisible();

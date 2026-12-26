@@ -37,7 +37,8 @@ src/
     util/          KeyedRwLock (per-share readers/writer lock).
   client/
     app/           App root, providers (theme, runtime config), shell, hooks.
-    brand/         Vector logo geometry, logo components, hero mark, intro, Notea attribution.
+    brand/         Vector logo geometry, logo components, hero mark, flight path, intro,
+                   Notea attribution.
     icons/         Custom icon family.
     i18n/          English + Macedonian catalogs, ICU-style plural formatter.
     lib/           Formatting, files, device labels, clipboard, QR (SVG + PNG), HTTP, saving files
@@ -50,7 +51,8 @@ src/
     share/         Share Files: crypto, manifest/layout, API, uploadPackage (shared with relay
                    mode), ShareCreator, ShareRetriever.
     features/      Composite UI for the flows (pairing ticket, progress, offers, file panes, the
-                   "open in your browser" gate for apps' built-in browsers).
+                   "open in your browser" gate for apps' built-in browsers) and the Settings dialog
+                   (appearance and language).
     ui/            Design-system primitives (Button, Dialog, Toast, ProgressBar, QrCode, QrActions…).
     screens/       Routes: Home, Send, Receive, Join, JoinCode, Share, Recipient, NotFound.
 tests/             Vitest unit + integration (Node and jsdom).

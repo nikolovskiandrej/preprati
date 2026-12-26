@@ -3,7 +3,7 @@
   display: flex;
   gap: var(--space-3);
   padding: var(--space-4);
-  border-radius: 16px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line);
   background: var(--surface);
   font-size: var(--text-sm);
@@ -35,6 +35,7 @@
 }
 
 .secure {
+  border-color: transparent;
   background: var(--surface-sunken);
 }
 

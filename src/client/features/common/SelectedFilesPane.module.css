@@ -1,14 +1,22 @@
+/* The chosen files: one surface, level with the live card beside it. */
 .pane {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
+  padding: var(--space-5) clamp(1rem, 0.6rem + 1.4vw, 1.5rem);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  outline: 1px solid transparent; /* the edge in forced colours */
 }
 
 .head {
   display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.15rem var(--space-4);
 }
 
 .title {
@@ -23,13 +31,14 @@
 }
 
 .list {
-  padding: var(--space-1) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-ticket);
-  background: var(--surface);
-  max-height: min(26rem, 60vh);
+  max-height: min(24rem, 55vh);
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+/* The rule divides the list from what follows it, when something does. */
+.list:not(:last-child) {
+  border-bottom: 1px solid var(--line);
 }
 
 .remove {
@@ -37,14 +46,18 @@
   place-items: center;
   width: 44px;
   height: 44px;
+  margin-right: -0.5rem;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
 }
 
 .remove:hover {
-  background: var(--surface-hover);
+  background: var(--tonal);
   color: var(--text);
 }
 

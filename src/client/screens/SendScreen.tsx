@@ -14,6 +14,7 @@ import { useLeaveWarning, useOwnedStore } from '../app/hooks';
 import { FlowHeader } from '../features/common/FlowHeader';
 import { SelectedFilesPane } from '../features/common/SelectedFilesPane';
 import { describeQuickError } from '../features/quick/errors';
+import { quickFlight } from '../features/quick/flight';
 import {
   ApprovalPrompt,
   ConnectingStatus,
@@ -32,6 +33,7 @@ import { useI18n } from '../i18n';
 import { RetryIcon, SendIcon } from '../icons';
 import { localFileId, type SelectedFile } from '../lib/files';
 import { formatBytes, formatDateTime, formatTtl } from '../lib/format';
+import { clearHandedOffFiles, handedOffFiles } from '../lib/handoff';
 import { deleteShare } from '../share/api';
 import {
   forgetPendingUpload,
@@ -43,6 +45,7 @@ import { QuickSession, type QuickState } from '../transfer/quickSession';
 import { StoredCopy, storedCopyRelayStorage, type StoredCopyState } from '../transfer/storedCopy';
 import { Button } from '../ui/Button';
 import { Notice } from '../ui/Notice';
+import { useMediaQuery } from '../ui/useMediaQuery';
 import styles from './QuickScreens.module.css';
 
 /** Files picked one after another within this window go into one stored copy. */
@@ -69,7 +72,11 @@ export default function SendScreen() {
         preferRelayWhenSlow: () => !!copyRef.current?.alive,
       }),
   );
-  const [files, setFiles] = useState<SelectedFile[]>([]);
+  // Files dropped on the home page arrive with the navigation.
+  const [files, setFiles] = useState<SelectedFile[]>(() =>
+    handedOffFiles().map((file) => ({ id: localFileId(), file })),
+  );
+  useEffect(() => clearHandedOffFiles(), []);
   const fileList = useMemo(() => files.map((entry) => entry.file), [files]);
   const [composing, setComposing] = useState(false);
   const [pending, setPending] = useState<PendingUpload[]>(() => listPendingUploads());
@@ -147,6 +154,9 @@ export default function SendScreen() {
 
   const device = state?.peer?.label ?? t('common.unknownDevice');
   const fileCount = files.length;
+  const flight = quickFlight({ state, role: 'sender', t, locale, copy, fileCount, composing });
+  // In one column, the code to scan comes before the list once something is chosen.
+  const stacked = !useMediaQuery('(min-width: 900px)');
   /** The stored copy is (being) made: the link works without this page once it's ready. */
   const copyAlive = copyMoving || copyPhase === 'ready';
   /** Waiting for the stored copy's id, which the link needs — the QR waits for it too. */
@@ -157,7 +167,12 @@ export default function SendScreen() {
     (copyPhase === 'idle' || copyPhase === 'creating');
   const copyStatus =
     copy && copyAlive ? (
-      <StoredCopyStatus copy={copy} fileCount={fileCount} onDelete={deleteCopy} />
+      <StoredCopyStatus
+        copy={copy}
+        fileCount={fileCount}
+        onDelete={deleteCopy}
+        bar={!flight.progress}
+      />
     ) : null;
 
   /** What the link does, given the stored copy's state. */
@@ -205,11 +220,7 @@ export default function SendScreen() {
       return {
         key: 'pick',
         node: (
-          <StatusBlock
-            icon={<SendIcon size={22} />}
-            title={t('quick.connect')}
-            detail={t('quick.pickFirst')}
-          >
+          <StatusBlock title={t('quick.connect')} detail={t('quick.pickFirst')}>
             <GhostTicket />
           </StatusBlock>
         ),
@@ -259,7 +270,7 @@ export default function SendScreen() {
                 {t('quick.newSession')}
               </Button>
             ) : (
-              <Button variant="inverse" onClick={end}>
+              <Button variant="dark" onClick={end}>
                 {t('common.goHome')}
               </Button>
             )}
@@ -281,7 +292,6 @@ export default function SendScreen() {
         key: 'compose',
         node: (
           <StatusBlock
-            icon={<SendIcon size={22} />}
             title={t('quick.connectedTo', { device })}
             detail={t('quick.chooseToSend', { device })}
           >
@@ -293,7 +303,9 @@ export default function SendScreen() {
                 onClick={sendNow}
                 disabled={files.length === 0}
               >
-                {t('quick.sendNow', { count: files.length })}
+                {files.length > 0
+                  ? t('quick.sendNow', { count: files.length })
+                  : t('home.quick.send')}
               </Button>
               <Button variant="ghost" size="lg" onClick={end}>
                 {t('quick.endSession')}
@@ -329,7 +341,6 @@ export default function SendScreen() {
           key: 'connected',
           node: (
             <StatusBlock
-              icon={<SendIcon size={22} />}
               title={t('quick.connectedTo', { device })}
               detail={t('quick.chooseToSend', { device })}
             />
@@ -357,6 +368,7 @@ export default function SendScreen() {
               rate={state.rate}
               device={device}
               onCancel={() => session.cancelTransfer()}
+              bar={!flight.progress}
             />
           ) : null,
         };
@@ -390,7 +402,7 @@ export default function SendScreen() {
         return {
           key: phase,
           node: (
-            <StatusBlock icon={<SendIcon size={22} />} title={message}>
+            <StatusBlock title={message}>
               <div className={styles.liveButtons}>
                 <Button
                   variant="primary"
@@ -416,40 +428,50 @@ export default function SendScreen() {
 
   const unfinished = files.length === 0 ? pending[0] : undefined;
 
+  const panes = [
+    <div key="files" className={styles.side}>
+      {unfinished ? (
+        <Notice tone="info" title={t('quick.resumeTitle')} role="status">
+          <p>
+            {t('quick.resumeBody', {
+              name:
+                unfinished.files.length === 1
+                  ? unfinished.files[0]!.name
+                  : t('quick.resumeFiles', { count: unfinished.files.length }),
+            })}
+          </p>
+          <div className={styles.noticeActions}>
+            <Button variant="ghost" size="sm" onClick={() => discardPending(unfinished)}>
+              {t('quick.resumeDiscard')}
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+      <SelectedFilesPane
+        title={t('quick.yourFiles')}
+        files={files}
+        onAdd={addFiles}
+        onRemove={removeFile}
+        locked={locked}
+      />
+    </div>,
+    <LivePanel
+      key="live"
+      stateKey={live.key}
+      flight={flight}
+      route={state?.route}
+      recovering={state?.recovering}
+    >
+      {state?.reconnecting ? <ReconnectingNotice /> : null}
+      {live.node}
+    </LivePanel>,
+  ];
+
   return (
     <div>
-      <FlowHeader title={t('quick.sendTitle')} lead={t('quick.sendLead')} mode="quick" />
+      <FlowHeader title={t('quick.sendTitle')} lead={t('quick.sendLead')} />
       <div className={styles.workspace}>
-        <div className={styles.side}>
-          {unfinished ? (
-            <Notice tone="info" title={t('quick.resumeTitle')} role="status">
-              <p>
-                {t('quick.resumeBody', {
-                  name:
-                    unfinished.files.length === 1
-                      ? unfinished.files[0]!.name
-                      : t('quick.resumeFiles', { count: unfinished.files.length }),
-                })}
-              </p>
-              <div className={styles.noticeActions}>
-                <Button variant="ghost" size="sm" onClick={() => discardPending(unfinished)}>
-                  {t('quick.resumeDiscard')}
-                </Button>
-              </div>
-            </Notice>
-          ) : null}
-          <SelectedFilesPane
-            title={t('quick.yourFiles')}
-            files={files}
-            onAdd={addFiles}
-            onRemove={removeFile}
-            locked={locked}
-          />
-        </div>
-        <LivePanel stateKey={live.key} route={state?.route} recovering={state?.recovering}>
-          {state?.reconnecting ? <ReconnectingNotice /> : null}
-          {live.node}
-        </LivePanel>
+        {stacked && files.length > 0 ? [panes[1], panes[0]] : panes}
       </div>
     </div>
   );

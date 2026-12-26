@@ -1,32 +1,45 @@
 .page {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(2rem, 1.2rem + 3vw, 3.5rem);
+  padding-top: clamp(0.75rem, 0.2rem + 1.8vw, 1.75rem);
+  padding-bottom: var(--space-16);
 }
 
-/* --------------------------------- Hero ---------------------------------- */
+/* ------------------------------- Quick Transfer -------------------------- */
 
+/*
+ * Phones read it top to bottom: what this is, send, receive, then the small
+ * print. Wider screens put the words and receiving beside the send surface.
+ */
 .hero {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    'title mark'
-    'lead lead';
-  align-items: end;
-  column-gap: var(--space-4);
-  row-gap: var(--space-5);
-  padding-top: clamp(0.5rem, 0.2rem + 2vw, 2.5rem);
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--space-6);
+}
+
+.intro {
+  order: 1;
+}
+
+.stage {
+  display: contents;
+}
+
+.launch {
+  order: 2;
+}
+
+.receive {
+  order: 3;
+}
+
+.about {
+  order: 4;
 }
 
 .title {
-  grid-area: title;
-  max-width: 9.5ch;
+  max-width: 9ch;
   font-size: var(--text-display);
-  font-weight: 800;
-  letter-spacing: -0.052em;
-  line-height: 0.93;
-  text-wrap: balance;
+  letter-spacing: -0.047em;
+  line-height: 0.98;
 }
 
 .period {
@@ -34,146 +47,125 @@
 }
 
 .lead {
-  grid-area: lead;
-  max-width: 34rem;
-  font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
-  line-height: 1.5;
+  max-width: 26rem;
+  margin-top: var(--space-5);
   color: var(--text-muted);
+  font-size: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem);
+  line-height: 1.5;
 }
 
-.mark,
-.markSpace {
-  grid-area: mark;
-  align-self: start;
-  width: clamp(7.5rem, 4rem + 20vw, 25rem);
-  aspect-ratio: 320 / 220;
-  margin-top: clamp(-0.5rem, -2vw, 0rem);
-  overflow: visible;
-}
-
-@media (min-width: 960px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
-    grid-template-areas:
-      'title mark'
-      'lead mark';
-    align-items: start;
-  }
-  .mark,
-  .markSpace {
-    align-self: center;
-    justify-self: end;
-    margin-top: 0;
-  }
-}
-
-/* --------------------------------- Modes --------------------------------- */
-
-.modes {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  border-radius: var(--radius-panel);
-  overflow: hidden;
-}
-
-@media (min-width: 860px) {
-  .modes {
-    grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
-  }
-}
-
-.quick,
-.share {
+/* The send surface: the plane leaves from the button. */
+.launch {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: clamp(1.5rem, 1rem + 2vw, 2.5rem);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  outline: 1px solid transparent; /* the edge in forced colours */
+  transition: background-color var(--duration-base) ease;
 }
 
-.quick {
-  --icon-accent: var(--tangerine);
-  --focus: #fdba74;
-  background: var(--quick-surface);
-  color: var(--quick-text);
-}
-
-.share {
-  --icon-accent: var(--accent-ink);
-  background: var(--share-surface);
-  color: var(--share-text);
-}
-
-.modeHead {
+.sky {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  justify-content: flex-end;
+  padding: var(--space-6) var(--space-6) 0;
 }
 
-.modeIcon {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  flex: none;
-  border-radius: 14px;
-  background: rgba(255, 247, 237, 0.09);
+.flight {
+  width: 84%;
+  max-width: 24rem;
+  aspect-ratio: 320 / 220;
 }
 
-.share .modeIcon {
-  background: rgba(255, 255, 255, 0.45);
+.mark {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transition: translate 420ms var(--ease-out);
 }
 
-.modeTitle {
-  font-size: clamp(1.35rem, 1.2rem + 0.6vw, 1.7rem);
-  letter-spacing: -0.03em;
-}
-
-.modeTag {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--quick-muted);
-}
-
-.share .modeTag {
-  color: var(--share-muted);
-}
-
-.modeBody {
-  max-width: 34rem;
-  font-size: var(--text-md);
-  color: var(--quick-muted);
-}
-
-.share .modeBody {
-  color: var(--share-muted);
-}
-
-.actions {
+.go {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-1) var(--space-5) var(--space-5);
+}
+
+.sendButton {
+  flex: 1 1 100%;
+  min-height: 60px;
+}
+
+.dropHint {
+  color: var(--text-muted);
+  font-size: var(--text-md);
+}
+
+/* No dragging on touch screens. */
+@media (hover: none) {
+  .dropHint {
+    display: none;
+  }
+}
+
+/* The plane leans into its flight when sending is about to happen. */
+.launch:has(.sendButton:hover) .mark,
+.launch:has(.sendButton:focus-visible) .mark {
+  translate: 8px -6px;
+}
+
+.hero[data-dragging] .launch {
+  background: color-mix(in srgb, var(--tangerine) 9%, var(--surface));
+  outline: 2px dashed var(--tangerine);
+  outline-offset: -10px;
+}
+
+.hero[data-dragging] .mark {
+  translate: 18px -14px;
+}
+
+.about {
+  max-width: 34rem;
+}
+
+.aboutTitle {
+  font-size: var(--text-md);
+}
+
+.aboutTag {
+  margin-top: 0.1rem;
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.aboutBody {
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.receive {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3);
-  margin-top: auto;
-  padding-top: var(--space-2);
 }
 
-.actions > * {
-  flex: 1 1 13rem;
+.ask {
+  font-size: var(--text-lg);
 }
-
-/* Pairing code */
 
 .codeForm {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--quick-line);
+  margin-top: var(--space-2);
 }
 
 .codeLabel {
+  color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 700;
-  color: var(--quick-muted);
 }
 
 .codeRow {
@@ -183,54 +175,181 @@
 
 .codeInput {
   flex: 1;
-  width: 0;
   min-width: 0;
-  min-height: 48px;
-  padding: 0 0.95rem;
-  border: 1.5px solid var(--quick-line);
-  border-radius: var(--radius-input);
-  background: rgba(255, 247, 237, 0.06);
-  color: var(--quick-text);
+  height: 52px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
   font-size: var(--text-lg);
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-variant-numeric: tabular-nums;
 }
 
 .codeInput::placeholder {
-  color: #8d847b;
-  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  font-weight: 500;
+  letter-spacing: 0;
   text-transform: none;
-  font-weight: 600;
-}
-
-.codeInput:focus-visible {
-  outline: 3px solid #fdba74;
-  outline-offset: 2px;
-  border-color: transparent;
 }
 
 .codeInput[aria-invalid='true'] {
-  border-color: #ff8a7a;
+  border-color: var(--danger);
 }
 
 .codeButton {
   flex: none;
+  min-height: 52px;
 }
 
 .codeError {
+  color: var(--danger);
   font-size: var(--text-sm);
-  font-weight: 600;
-  color: #ffb4a9;
+  font-weight: 700;
 }
 
-/* -------------------------------- Privacy -------------------------------- */
+@media (min-width: 860px) {
+  .hero {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(2.5rem, -1rem + 6vw, 4.5rem);
+    row-gap: var(--space-8);
+  }
+
+  .intro {
+    grid-area: 1 / 1;
+    padding-top: var(--space-8);
+  }
+
+  .receive {
+    grid-area: 2 / 1;
+    align-self: end;
+    padding-bottom: var(--space-2);
+  }
+
+  /* One surface: the send action above, what it does under a hairline. */
+  .stage {
+    display: flex;
+    flex-direction: column;
+    grid-area: 1 / 2 / 3 / 3;
+    order: 2;
+    overflow: hidden;
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+    outline: 1px solid transparent; /* the edge in forced colours */
+  }
+
+  .launch {
+    flex: 1;
+    justify-content: flex-end;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+  }
+
+  .sky {
+    padding: var(--space-8) var(--space-8) 0;
+  }
+
+  .flight {
+    width: 78%;
+    max-width: none;
+  }
+
+  .go {
+    padding: var(--space-1) var(--space-8) var(--space-8);
+  }
+
+  .sendButton {
+    flex: 0 1 auto;
+    min-width: 15rem;
+  }
+
+  .about {
+    max-width: none;
+    padding: var(--space-5) var(--space-8) var(--space-6);
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* -------------------------------- Share Files ---------------------------- */
+
+/* Peach: kept for later. */
+.later {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'glyph head'
+    'body body'
+    'button button';
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-10);
+  padding: var(--space-6) var(--space-5);
+  border-radius: var(--radius-panel);
+  background: var(--link-tint);
+  outline: 1px solid transparent;
+}
+
+.laterGlyph {
+  grid-area: glyph;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--accent-ink);
+}
+
+.laterHead {
+  grid-area: head;
+  min-width: 0;
+}
+
+.laterTitle {
+  font-size: var(--text-xl);
+}
+
+.laterTag {
+  margin-top: 0.1rem;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.laterBody {
+  grid-area: body;
+  color: var(--link-muted);
+  font-size: var(--text-md);
+}
+
+.laterButton {
+  grid-area: button;
+}
+
+@media (min-width: 960px) {
+  .later {
+    grid-template-columns: auto minmax(0, 13rem) minmax(0, 1fr) auto;
+    grid-template-areas: 'glyph head body button';
+    column-gap: var(--space-6);
+    margin-top: var(--space-6);
+    padding: var(--space-6) var(--space-8);
+  }
+
+  .laterBody {
+    font-size: var(--text-sm);
+  }
+}
+
+/* ------------------------------- Privacy --------------------------------- */
 
 .privacy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
+  margin-top: clamp(3rem, 2rem + 3vw, 5rem);
 }
 
 .privacyTitle {
@@ -239,35 +358,41 @@
 
 .points {
   --icon-accent: var(--accent-ink);
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  margin: var(--space-6) 0 0;
+  padding: var(--space-6) 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
 }
 
 .points li {
-  display: flex;
-  gap: var(--space-3);
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  align-content: start;
+}
+
+.points svg {
+  color: var(--accent-ink);
 }
 
 .points h3 {
+  align-self: center;
   font-size: var(--text-md);
-  margin-bottom: 0.15rem;
-  letter-spacing: -0.01em;
 }
 
 .points p {
-  font-size: var(--text-sm);
+  grid-column: 2;
   color: var(--text-muted);
-  max-width: 30rem;
+  font-size: var(--text-sm);
+  line-height: 1.55;
 }
 
-@media (min-width: 860px) {
+@media (min-width: 760px) {
   .points {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: var(--space-8);
   }
 }

@@ -6,13 +6,16 @@
  * it first offers to continue in the phone's own browser, which can save
  * files; nothing is fetched until the person decides.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
+import type { Flight } from '../brand/FlightPath';
 import { useLocationHash, useNow, useOwnedStore } from '../app/hooks';
 import { InAppBrowserGate, useInAppBrowserGate } from '../features/common/InAppBrowserGate';
+import { LivePanel } from '../features/quick/panels';
 import { isRetryable, RETRIEVER_MESSAGES } from '../features/share/messages';
 import { useI18n } from '../i18n';
-import { CheckIcon, DownloadIcon, ErrorIcon, LockIcon, RetryIcon } from '../icons';
+import { CheckIcon, DownloadIcon, LockIcon, RetryIcon } from '../icons';
+import { deviceLabel } from '../lib/device';
 import { formatBytes, formatDateTime, formatPercent, formatRelative } from '../lib/format';
 import { ShareRetriever, type RetrieverState } from '../share/retriever';
 import { Button } from '../ui/Button';
@@ -22,20 +25,59 @@ import { ProgressBar } from '../ui/ProgressBar';
 import { Spinner } from '../ui/Spinner';
 import styles from './RecipientScreen.module.css';
 
-export default function RecipientScreen({ params }: { params: { id: string } }) {
+/**
+ * Every state of this page shares one frame: the flight path from preprati.
+ * to this device, and the content under it.
+ */
+function Frame({
+  stateKey,
+  position = 0,
+  broken = false,
+  busy = false,
+  children,
+  after,
+}: {
+  stateKey: string;
+  /** How much of the files has arrived on this device, 0–1. */
+  position?: number;
+  broken?: boolean;
+  busy?: boolean;
+  children: ReactNode;
+  after?: ReactNode;
+}) {
   const { t } = useI18n();
+  const flight: Flight = {
+    tone: 'receive',
+    stored: true,
+    here: 'to',
+    from: {
+      name: t('common.brand'),
+      present: !broken,
+      side: t('flight.encrypted'),
+    },
+    to: { name: deviceLabel(), present: true },
+    position,
+    line: broken ? 'broken' : position >= 1 ? 'landed' : 'open',
+  };
+  return (
+    <div className={styles.page}>
+      <LivePanel stateKey={stateKey} flight={flight}>
+        <div className={styles.content} aria-busy={busy || undefined}>
+          {children}
+        </div>
+      </LivePanel>
+      {after}
+    </div>
+  );
+}
+
+export default function RecipientScreen({ params }: { params: { id: string } }) {
   const gate = useInAppBrowserGate();
   if (gate.browser && gate.open) {
     return (
-      <div className={styles.page}>
-        <section className={styles.sheet}>
-          <p className={styles.eyebrow}>
-            <LockIcon size={18} />
-            <span>{t('recipient.eyebrow')}</span>
-          </p>
-          <InAppBrowserGate browser={gate.browser} onStay={gate.stay} tone="light" />
-        </section>
-      </div>
+      <Frame stateKey="in-app">
+        <InAppBrowserGate browser={gate.browser} onStay={gate.stay} />
+      </Frame>
     );
   }
   return <SharedFiles id={params.id} inAppBrowser={!!gate.browser} />;
@@ -74,20 +116,14 @@ function SharedFiles({ id, inAppBrowser }: { id: string; inAppBrowser: boolean }
 
   if (showWaiting) {
     return (
-      <div className={styles.page}>
-        <section className={styles.sheet} aria-busy="true">
-          <p className={styles.eyebrow}>
-            <LockIcon size={18} />
-            <span>{t('recipient.eyebrow')}</span>
-          </p>
-          <h1 className={styles.title}>{t('recipient.notReadyTitle')}</h1>
-          <p className={styles.status} role="status">
-            <Spinner size={20} />
-            <span>{t('recipient.notReadyBody')}</span>
-          </p>
-          <p className={styles.privacy}>{t('recipient.notReadyHint')}</p>
-        </section>
-      </div>
+      <Frame stateKey="waiting" busy>
+        <h1 className={styles.title}>{t('recipient.notReadyTitle')}</h1>
+        <p className={styles.status} role="status">
+          <Spinner size={20} />
+          <span>{t('recipient.notReadyBody')}</span>
+        </p>
+        <p className={styles.privacy}>{t('recipient.notReadyHint')}</p>
+      </Frame>
     );
   }
 
@@ -99,47 +135,34 @@ function SharedFiles({ id, inAppBrowser }: { id: string; inAppBrowser: boolean }
     phase === 'decrypting'
   ) {
     return (
-      <div className={styles.page}>
-        <section className={styles.sheet} aria-busy="true">
-          <p className={styles.eyebrow}>
-            <LockIcon size={18} />
-            <span>{t('recipient.eyebrow')}</span>
-          </p>
-          <h1 className={styles.title}>{t('recipient.titleLoading')}</h1>
-          <p className={styles.status} role="status">
-            <Spinner size={20} />
-            <span>
-              {phase === 'decrypting' ? t('recipient.decrypting') : t('recipient.fetching')}
-            </span>
-          </p>
-        </section>
-      </div>
+      <Frame stateKey="loading" busy>
+        <h1 className={styles.title}>{t('recipient.titleLoading')}</h1>
+        <p className={styles.status} role="status">
+          <Spinner size={20} />
+          <span>
+            {phase === 'decrypting' ? t('recipient.decrypting') : t('recipient.fetching')}
+          </span>
+        </p>
+      </Frame>
     );
   }
 
   if (phase === 'failed' && state.error) {
     const code = state.error;
     return (
-      <div className={styles.page}>
-        <section className={styles.sheet}>
-          <p className={styles.eyebrow}>
-            <ErrorIcon size={18} />
-            <span>{t('recipient.eyebrow')}</span>
-          </p>
-          <h1 className={styles.title}>{t('errors.titles.shareLink')}</h1>
-          <p className={styles.errorText} role="alert">
-            {t(RETRIEVER_MESSAGES[code])}
-          </p>
-          <div className={styles.actions}>
-            {isRetryable(code) ? (
-              <Button variant="dark" icon={RetryIcon} onClick={() => void retriever.open()}>
-                {t('common.retry')}
-              </Button>
-            ) : null}
-          </div>
-        </section>
-        <Cta />
-      </div>
+      <Frame stateKey="failed" broken after={<Cta />}>
+        <h1 className={styles.title}>{t('errors.titles.shareLink')}</h1>
+        <p className={styles.errorText} role="alert">
+          {t(RETRIEVER_MESSAGES[code])}
+        </p>
+        <div className={styles.actions}>
+          {isRetryable(code) ? (
+            <Button variant="dark" icon={RetryIcon} onClick={() => void retriever.open()}>
+              {t('common.retry')}
+            </Button>
+          ) : null}
+        </div>
+      </Frame>
     );
   }
 
@@ -149,137 +172,150 @@ function SharedFiles({ id, inAppBrowser }: { id: string; inAppBrowser: boolean }
   const anyReady = zip.status === 'ready' || files.some((file) => file.status === 'ready');
   const anyRequested =
     zip.status === 'requested' || files.some((file) => file.status === 'requested');
+  // How much has landed: decrypted files are on this device, whether saved yet or not.
+  const landed = files.reduce(
+    (sum, file) =>
+      sum +
+      file.size *
+        (file.status === 'downloading'
+          ? file.progress
+          : file.status === 'idle' || file.status === 'failed'
+            ? 0
+            : 1),
+    0,
+  );
+  const arrived = state.totalBytes > 0 ? landed / state.totalBytes : 0;
+  const zipped =
+    zip.status === 'preparing'
+      ? zip.progress
+      : zip.status === 'idle' || zip.status === 'failed'
+        ? 0
+        : 1;
   return (
-    <div className={styles.page}>
-      <section className={styles.sheet}>
-        <p className={styles.eyebrow}>
-          <LockIcon size={18} />
-          <span>{t('recipient.eyebrow')}</span>
-        </p>
-        <h1 className={styles.title}>{t('recipient.title', { count: files.length })}</h1>
-        <p className={styles.meta}>
-          <span>{formatBytes(state.totalBytes, locale)}</span>
-          {state.expiresAt ? (
-            <span>
-              {t('common.expiresAt', { date: formatDateTime(state.expiresAt, locale) })} (
-              {formatRelative(state.expiresAt, now, locale)})
-            </span>
-          ) : null}
-        </p>
+    <Frame stateKey="files" position={Math.max(arrived, zipped)} after={<Cta />}>
+      <h1 className={styles.title}>{t('recipient.title', { count: files.length })}</h1>
+      <p className={styles.meta}>
+        <span>{formatBytes(state.totalBytes, locale)}</span>
+        {state.expiresAt ? (
+          <span>
+            {t('common.expiresAt', { date: formatDateTime(state.expiresAt, locale) })} (
+            {formatRelative(state.expiresAt, now, locale)})
+          </span>
+        ) : null}
+      </p>
 
-        <div className={styles.list}>
-          <FileListFrame label={t('recipient.title', { count: files.length })}>
-            {files.map((file) => {
-              const downloading = file.status === 'downloading';
-              return (
-                <FileRow
-                  key={file.index}
-                  name={file.name}
-                  type={file.type}
-                  meta={
-                    file.status === 'failed' && file.error ? (
-                      <span className={styles.fileError}>{t(RETRIEVER_MESSAGES[file.error])}</span>
-                    ) : downloading ? (
-                      `${formatBytes(file.size, locale)} · ${t('recipient.downloading')} ${formatPercent(file.progress, locale)}`
-                    ) : (
-                      formatBytes(file.size, locale)
-                    )
-                  }
-                  progress={
-                    downloading ? (
-                      <ProgressBar
-                        value={file.progress}
-                        label={t('recipient.downloadName', { name: file.name })}
-                        size="sm"
-                      />
-                    ) : undefined
-                  }
-                  action={
-                    <Button
-                      variant={
-                        file.status === 'requested' || file.status === 'shared'
-                          ? 'ghost'
-                          : 'primary'
-                      }
+      <div className={styles.list}>
+        <FileListFrame label={t('recipient.title', { count: files.length })} saves>
+          {files.map((file) => {
+            const downloading = file.status === 'downloading';
+            return (
+              <FileRow
+                key={file.index}
+                name={file.name}
+                type={file.type}
+                meta={
+                  file.status === 'failed' && file.error ? (
+                    <span className={styles.fileError}>{t(RETRIEVER_MESSAGES[file.error])}</span>
+                  ) : downloading ? (
+                    `${formatBytes(file.size, locale)} · ${t('recipient.downloading')} ${formatPercent(file.progress, locale)}`
+                  ) : (
+                    formatBytes(file.size, locale)
+                  )
+                }
+                progress={
+                  downloading ? (
+                    <ProgressBar
+                      value={file.progress}
+                      label={t('recipient.downloadName', { name: file.name })}
                       size="sm"
-                      icon={
-                        file.status === 'shared'
-                          ? CheckIcon
+                    />
+                  ) : undefined
+                }
+                action={
+                  <Button
+                    // One filled action: "Download all" leads when there are several.
+                    variant={
+                      files.length > 1 || file.status === 'requested' || file.status === 'shared'
+                        ? 'ghost'
+                        : 'primary'
+                    }
+                    size="sm"
+                    icon={
+                      file.status === 'shared'
+                        ? CheckIcon
+                        : file.status === 'failed'
+                          ? RetryIcon
+                          : DownloadIcon
+                    }
+                    loading={downloading}
+                    onClick={() => void retriever.downloadFile(file.index, save)}
+                    aria-label={
+                      file.status === 'idle' || file.status === 'downloading'
+                        ? t('recipient.downloadName', { name: file.name })
+                        : t('recipient.saveName', { name: file.name })
+                    }
+                  >
+                    {file.status === 'ready'
+                      ? t('recipient.save')
+                      : file.status === 'requested'
+                        ? t('recipient.saveAgain')
+                        : file.status === 'shared'
+                          ? t('recipient.shared')
                           : file.status === 'failed'
-                            ? RetryIcon
-                            : DownloadIcon
-                      }
-                      loading={downloading}
-                      onClick={() => void retriever.downloadFile(file.index, save)}
-                      aria-label={
-                        file.status === 'idle' || file.status === 'downloading'
-                          ? t('recipient.downloadName', { name: file.name })
-                          : t('recipient.saveName', { name: file.name })
-                      }
-                    >
-                      {file.status === 'ready'
-                        ? t('recipient.save')
-                        : file.status === 'requested'
-                          ? t('recipient.saveAgain')
-                          : file.status === 'shared'
-                            ? t('recipient.shared')
-                            : file.status === 'failed'
-                              ? t('common.retry')
-                              : t('recipient.download')}
-                    </Button>
-                  }
-                />
-              );
-            })}
-          </FileListFrame>
+                            ? t('common.retry')
+                            : t('recipient.download')}
+                  </Button>
+                }
+              />
+            );
+          })}
+        </FileListFrame>
+      </div>
+
+      {files.length > 1 ? (
+        <div className={styles.all}>
+          <Button
+            variant={zip.status === 'requested' || zip.status === 'shared' ? 'ghost' : 'primary'}
+            size="lg"
+            icon={zip.status === 'shared' ? CheckIcon : DownloadIcon}
+            loading={zip.status === 'preparing'}
+            onClick={() => void retriever.downloadAll(save)}
+            fullWidth
+          >
+            {zip.status === 'preparing'
+              ? t('recipient.preparingAll', { percent: formatPercent(zip.progress, locale) })
+              : zip.status === 'ready'
+                ? t('recipient.saveAll')
+                : zip.status === 'requested'
+                  ? t('recipient.saveAllAgain')
+                  : zip.status === 'shared'
+                    ? t('recipient.shared')
+                    : t('recipient.downloadAll')}
+          </Button>
+          {zip.status === 'preparing' ? (
+            <ProgressBar value={zip.progress} label={t('recipient.downloadAll')} size="sm" />
+          ) : null}
+          {zip.status === 'failed' && zip.error ? (
+            <Notice tone="danger" role="alert">
+              <p>{t(RETRIEVER_MESSAGES[zip.error])}</p>
+            </Notice>
+          ) : null}
         </div>
+      ) : null}
 
-        {files.length > 1 ? (
-          <div className={styles.all}>
-            <Button
-              variant={zip.status === 'requested' || zip.status === 'shared' ? 'ghost' : 'dark'}
-              size="lg"
-              icon={zip.status === 'shared' ? CheckIcon : DownloadIcon}
-              loading={zip.status === 'preparing'}
-              onClick={() => void retriever.downloadAll(save)}
-              fullWidth
-            >
-              {zip.status === 'preparing'
-                ? t('recipient.preparingAll', { percent: formatPercent(zip.progress, locale) })
-                : zip.status === 'ready'
-                  ? t('recipient.saveAll')
-                  : zip.status === 'requested'
-                    ? t('recipient.saveAllAgain')
-                    : zip.status === 'shared'
-                      ? t('recipient.shared')
-                      : t('recipient.downloadAll')}
-            </Button>
-            {zip.status === 'preparing' ? (
-              <ProgressBar value={zip.progress} label={t('recipient.downloadAll')} size="sm" />
-            ) : null}
-            {zip.status === 'failed' && zip.error ? (
-              <Notice tone="danger" role="alert">
-                <p>{t(RETRIEVER_MESSAGES[zip.error])}</p>
-              </Notice>
-            ) : null}
-          </div>
-        ) : null}
+      {anyReady || anyRequested || inAppBrowser ? (
+        <div className={styles.hints} role="status">
+          {anyReady ? <p>{t('recipient.readyHint')}</p> : null}
+          {anyRequested ? <p>{t('recipient.requestedHint')}</p> : null}
+          {inAppBrowser ? <p>{t('inApp.saveHint')}</p> : null}
+        </div>
+      ) : null}
 
-        {anyReady || anyRequested || inAppBrowser ? (
-          <div className={styles.hints} role="status">
-            {anyReady ? <p>{t('recipient.readyHint')}</p> : null}
-            {anyRequested ? <p>{t('recipient.requestedHint')}</p> : null}
-            {inAppBrowser ? <p>{t('inApp.saveHint')}</p> : null}
-          </div>
-        ) : null}
-
-        <p className={styles.privacy}>
-          <LockIcon size={16} />
-          <span>{t('recipient.privacy')}</span>
-        </p>
-      </section>
-      <Cta />
-    </div>
+      <p className={styles.privacy}>
+        <LockIcon size={16} />
+        <span>{t('recipient.privacy')}</span>
+      </p>
+    </Frame>
   );
 }
 

@@ -19,8 +19,6 @@ export const mk: Messages = {
     continue: 'Продолжи',
     done: 'Готово',
     language: 'Јазик',
-    themeLight: 'Префрли на светол изглед',
-    themeDark: 'Префрли на темен изглед',
     madeBy: 'Изработено од',
     notea: 'Notea',
     skipToContent: 'Прескокни до содржината',
@@ -32,9 +30,25 @@ export const mk: Messages = {
     goHome: 'Оди на почетната страница',
     unknownDevice: 'другиот уред',
   },
+  settings: {
+    title: 'Поставки',
+    appearance: 'Изглед',
+    system: 'Системски',
+    light: 'Светол',
+    dark: 'Темен',
+  },
+  flight: {
+    here: 'Тука',
+    there: 'Таму',
+    otherDevice: 'Друг уред',
+    anyone: 'Секој со линкот',
+    encrypted: 'Шифрирано',
+  },
   home: {
     title: 'Од тука до таму',
     lead: 'Испраќај датотеки меѓу твоите уреди. Без сметки. Без инсталации. Само пренос.',
+    dropHint: 'или пушти датотеки тука',
+    receiveTitle: 'Доаѓаат датотеки на овој уред?',
     quick: {
       title: 'Брз пренос',
       tag: 'Веднаш, или подоцна преку линкот',
@@ -293,7 +307,6 @@ export const mk: Messages = {
     useQuick: 'Користи брз пренос наместо тоа',
   },
   recipient: {
-    eyebrow: 'Споделено со тебе',
     titleLoading: 'Се отвораат споделените датотеки…',
     notReadyTitle: 'Уште малку',
     notReadyBody:

@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: var(--gutter);
-  background: rgba(28, 27, 26, 0.48);
+  background: rgb(31 26 22 / 0.44);
 }
 
 .panel {
@@ -21,7 +21,7 @@
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-overlay);
-  outline: none;
+  outline: 1px solid transparent; /* the edge in forced colours */
 }
 
 .sheet {
@@ -64,13 +64,13 @@
   height: 40px;
   margin: -8px -8px 0 0;
   border: none;
-  border-radius: 12px;
-  background: transparent;
+  border-radius: 50%;
+  background: var(--tonal);
   color: var(--text-muted);
 }
 
 .close:hover {
-  background: var(--surface-hover);
+  background: var(--tonal-hover);
   color: var(--text);
 }
 

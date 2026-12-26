@@ -1,0 +1,79 @@
+/* Each choice is a segmented control made of native radios. */
+.group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--tonal);
+}
+
+.option {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.option:hover {
+  color: var(--text);
+}
+
+/* Selected is said by the raised segment and heavier text, not by colour alone. */
+.option:has(input:checked) {
+  background: var(--segment);
+  color: var(--text);
+  font-weight: 800;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 2px 8px -2px rgb(31 26 22 / 0.18);
+}
+
+.option:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The radio itself covers its segment: it takes the clicks and the focus. */
+.option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+@media (forced-colors: active) {
+  .option:has(input:checked) {
+    outline: 2px solid Highlight;
+  }
+}

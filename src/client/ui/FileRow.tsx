@@ -49,24 +49,22 @@ export function FileRow({
   meta,
   action,
   progress,
-  tone = 'light',
 }: {
   name: string;
   type: string;
   meta: ReactNode;
   action?: ReactNode;
   progress?: ReactNode;
-  tone?: 'light' | 'dark';
 }) {
   const { base, ext } = splitName(name);
   return (
-    <li className={`${styles.row} ${tone === 'dark' ? styles.dark : ''}`}>
+    <li className={styles.row}>
       <span className={styles.icon} aria-hidden="true">
         <FileKindIcon name={name} type={type} />
       </span>
       <div className={styles.text}>
         <p className={styles.name} title={name}>
-          <span className={styles.base}>{base}</span>
+          <span>{base}</span>
           {ext ? <span className={styles.ext}>{ext}</span> : null}
         </p>
         <p className={styles.meta}>{meta}</p>
@@ -77,9 +75,18 @@ export function FileRow({
   );
 }
 
-export function FileListFrame({ children, label }: { children: ReactNode; label: string }) {
+export function FileListFrame({
+  children,
+  label,
+  saves = false,
+}: {
+  children: ReactNode;
+  label: string;
+  /** Rows with a labelled save button: it drops under the name where space is tight. */
+  saves?: boolean;
+}) {
   return (
-    <ul className={styles.list} aria-label={label}>
+    <ul className={`${styles.list} ${saves ? styles.saves : ''}`} aria-label={label}>
       {children}
     </ul>
   );

@@ -1,5 +1,6 @@
 /**
- * Light/dark appearance. Follows the OS by default; an explicit choice is
+ * Light/dark appearance, chosen in Settings. Follows the OS by default
+ * ("system" is the absence of a saved choice); an explicit choice is
  * remembered per browser. public/theme-init.js applies the stored choice
  * before first paint (an external script, so the strict CSP stays intact).
  */
@@ -14,17 +15,18 @@ import {
 } from 'react';
 import { useMediaQuery } from '../ui/useMediaQuery';
 
-type Preference = 'system' | 'light' | 'dark';
+export type ThemePreference = 'system' | 'light' | 'dark';
 const STORAGE_KEY = 'preprati.theme';
 
 interface ThemeContextValue {
   theme: 'light' | 'dark';
-  toggle: () => void;
+  preference: ThemePreference;
+  setPreference: (preference: ThemePreference) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function readPreference(): Preference {
+function readPreference(): ThemePreference {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored === 'light' || stored === 'dark') return stored;
@@ -35,7 +37,7 @@ function readPreference(): Preference {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, setPreference] = useState<Preference>(readPreference);
+  const [preference, setState] = useState<ThemePreference>(readPreference);
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
   const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
 
@@ -45,20 +47,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     else root.dataset.theme = preference;
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'dark' ? '#1c1b1a' : '#fff7ed');
+      ?.setAttribute('content', theme === 'dark' ? '#141211' : '#fff7ed');
   }, [preference, theme]);
 
-  const toggle = useCallback(() => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setPreference(next);
+  const setPreference = useCallback((next: ThemePreference) => {
+    setState(next);
     try {
-      localStorage.setItem(STORAGE_KEY, next);
+      if (next === 'system') localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, next);
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, []);
 
-  const value = useMemo(() => ({ theme, toggle }), [theme, toggle]);
+  const value = useMemo(
+    () => ({ theme, preference, setPreference }),
+    [theme, preference, setPreference],
+  );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 

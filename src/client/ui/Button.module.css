@@ -6,40 +6,41 @@
   justify-content: center;
   gap: 0.55rem;
   min-height: 48px;
-  padding: 0 1.15rem;
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-button);
+  max-width: 100%;
+  padding: 0.35rem min(1.15rem, 5vw);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   font-weight: 700;
   font-size: var(--text-md);
   letter-spacing: -0.005em;
   line-height: 1.15;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition:
     background-color var(--duration-fast) ease,
     border-color var(--duration-fast) ease,
     color var(--duration-fast) ease,
-    box-shadow var(--duration-fast) ease;
+    box-shadow var(--duration-fast) ease,
+    opacity var(--duration-fast) ease;
 }
 
 .label {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .sm {
   min-height: 40px;
-  padding: 0 0.85rem;
+  padding: 0.25rem 0.85rem;
   font-size: var(--text-sm);
   gap: 0.45rem;
-  border-radius: 11px;
 }
 
 .lg {
   min-height: 56px;
-  padding: 0 1.45rem;
+  padding: 0.4rem min(1.45rem, 5vw);
   font-size: var(--text-lg);
 }
 
@@ -48,7 +49,7 @@
 }
 
 .button:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
 .button[aria-busy='true'] {
@@ -73,23 +74,23 @@
   background: color-mix(in srgb, var(--text) 86%, var(--bg));
 }
 
-/* inverse — cream on charcoal surfaces */
-.inverse {
-  background: var(--cream);
-  color: var(--charcoal);
+/* surface — white on the cream ground */
+.surface {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line-strong);
 }
-.inverse:not(:disabled):hover {
-  background: #ffffff;
+.surface:not(:disabled):hover {
+  border-color: var(--control-line);
 }
 
+/* ghost — tonal: clearly a button, clearly second */
 .ghost {
-  background: transparent;
+  background: var(--tonal);
   color: inherit;
-  border-color: color-mix(in srgb, currentColor 28%, transparent);
 }
 .ghost:not(:disabled):hover {
-  border-color: color-mix(in srgb, currentColor 55%, transparent);
-  background: color-mix(in srgb, currentColor 6%, transparent);
+  background: var(--tonal-hover);
 }
 
 .quiet {
@@ -104,7 +105,7 @@
 .danger {
   background: transparent;
   color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 }
 .danger:not(:disabled):hover {
   background: var(--danger-soft);
@@ -121,7 +122,7 @@
 .button:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
-  border-radius: var(--radius-button);
+  border-radius: var(--radius-control);
 }
 
 @media (forced-colors: active) {

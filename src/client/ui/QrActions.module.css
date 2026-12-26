@@ -18,9 +18,9 @@
   gap: 0.6rem;
   min-height: 48px;
   padding: 0 0.9rem;
-  border: 1.5px solid var(--line-strong);
-  border-radius: var(--radius-button);
-  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--tonal);
   color: inherit;
   font-weight: 700;
   font-size: var(--text-sm);
@@ -31,8 +31,7 @@
 }
 
 .action:hover {
-  border-color: color-mix(in srgb, currentColor 50%, transparent);
-  background: color-mix(in srgb, currentColor 5%, transparent);
+  background: var(--tonal-hover);
 }
 
 .action:focus-visible {
@@ -75,14 +74,40 @@
 
 .label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
-/* Narrow containers (phones): one action per row so labels never truncate. */
-@container qr-actions (max-width: 21rem) {
+/*
+ * Phones: the main action across the top, the other three as tiles under it,
+ * so long labels wrap under their icon and never truncate.
+ */
+@container qr-actions (max-width: 24rem) {
   .grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .action {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 68px;
+    padding: 0.5rem 0.25rem;
+    font-size: 0.8125rem;
+    text-align: center;
+  }
+
+  .action.primary {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    gap: 0.6rem;
+    min-height: 52px;
+    font-size: var(--text-md);
+  }
+}
+
+@media (forced-colors: active) {
+  .action {
+    border-color: ButtonText;
   }
 }

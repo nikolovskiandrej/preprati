@@ -1,8 +1,8 @@
 /**
- * Carries a file selection from a Quick Transfer that couldn't connect to
- * Share Files ("Send as a link instead"), so the files don't have to be
- * chosen again. In memory only: it survives the in-app navigation, not a
- * reload.
+ * Carries a file selection across an in-app navigation, so the files don't
+ * have to be chosen again: files dropped on the home page go to Send, and a
+ * Quick Transfer that couldn't connect hands its files to Share Files ("Send
+ * as a link instead"). In memory only: it doesn't survive a reload.
  */
 let handedOff: File[] = [];
 

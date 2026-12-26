@@ -18,8 +18,6 @@ export const en = {
     continue: 'Continue',
     done: 'Done',
     language: 'Language',
-    themeLight: 'Switch to light appearance',
-    themeDark: 'Switch to dark appearance',
     madeBy: 'Made by',
     notea: 'Notea',
     skipToContent: 'Skip to content',
@@ -31,9 +29,25 @@ export const en = {
     goHome: 'Go to the home page',
     unknownDevice: 'the other device',
   },
+  settings: {
+    title: 'Settings',
+    appearance: 'Appearance',
+    system: 'System',
+    light: 'Light',
+    dark: 'Dark',
+  },
+  flight: {
+    here: 'Here',
+    there: 'There',
+    otherDevice: 'Another device',
+    anyone: 'Anyone with the link',
+    encrypted: 'Encrypted',
+  },
   home: {
     title: 'From here to there',
     lead: 'Send files between your devices. No accounts. No installations. Just transfer.',
+    dropHint: 'or drop files here',
+    receiveTitle: 'Files coming to this device?',
     quick: {
       title: 'Quick Transfer',
       tag: 'Right away, or later from the link',
@@ -286,7 +300,6 @@ export const en = {
     useQuick: 'Use Quick Transfer instead',
   },
   recipient: {
-    eyebrow: 'Shared with you',
     titleLoading: 'Opening shared files…',
     notReadyTitle: 'Almost there',
     notReadyBody:

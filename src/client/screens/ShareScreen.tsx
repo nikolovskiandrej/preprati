@@ -2,14 +2,17 @@
  * Share Files — create an encrypted, temporary package and a QR code / link
  * that someone can open later, even after this page is closed.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Flight } from '../brand/FlightPath';
 import { useConfig } from '../app/config';
 import { useLeaveWarning, useNow, useOwnedStore } from '../app/hooks';
 import { FlowHeader } from '../features/common/FlowHeader';
 import { SelectedFilesPane } from '../features/common/SelectedFilesPane';
+import { LivePanel } from '../features/quick/panels';
 import { creatorErrorMessage } from '../features/share/messages';
 import { useI18n } from '../i18n';
 import { CheckCircleIcon, ClockIcon, LinkIcon, LockIcon, SendIcon, TrashIcon } from '../icons';
+import { deviceLabel } from '../lib/device';
 import { isSecureContextAvailable } from '../lib/env';
 import { clearHandedOffFiles, handedOffFiles } from '../lib/handoff';
 import {
@@ -27,7 +30,6 @@ import { forgetOwnedShare, listOwnedShares, type OwnedShare } from '../share/own
 import { Button, ButtonLink } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Notice } from '../ui/Notice';
-import { ProgressBar } from '../ui/ProgressBar';
 import { QrActions } from '../ui/QrActions';
 import { QrCode } from '../ui/QrCode';
 import { Spinner } from '../ui/Spinner';
@@ -41,7 +43,7 @@ export default function ShareScreen() {
   if (!config) {
     return (
       <div>
-        <FlowHeader title={t('share.title')} lead={t('share.lead')} mode="share" />
+        <FlowHeader title={t('share.title')} lead={t('share.lead')} />
         {status === 'error' ? (
           <Notice tone="danger" title={t('errors.titles.signaling')} role="alert">
             <p>{t('errors.signalingUnavailable')}</p>
@@ -67,7 +69,7 @@ export default function ShareScreen() {
           : t('share.unavailableStorage');
     return (
       <div>
-        <FlowHeader title={t('share.title')} mode="share" />
+        <FlowHeader title={t('share.title')} />
         <div className={styles.unavailable}>
           <Notice tone="warning" title={t('share.unavailableTitle')} role="status">
             <p>{reason}</p>
@@ -121,244 +123,209 @@ function ShareCreatorView({
   const ttl = formatTtl(limits.ttlSeconds, locale);
   const editable =
     phase === 'selecting-files' || phase === 'awaiting-confirmation' || phase === 'failed';
+  const result = state.result;
+  const over = !!result && (phase === 'deleted' || phase === 'expired');
+  const ready =
+    !!result && (phase === 'ready-to-share' || phase === 'accessed' || phase === 'deleting');
 
-  /* ------------------------------ Ready & after ------------------------------ */
-  if (
-    state.result &&
-    (phase === 'ready-to-share' ||
-      phase === 'accessed' ||
-      phase === 'expired' ||
-      phase === 'deleting' ||
-      phase === 'deleted')
-  ) {
-    const result = state.result;
-    if (phase === 'deleted' || phase === 'expired') {
-      return (
-        <div>
-          <FlowHeader
-            title={phase === 'deleted' ? t('share.deletedTitle') : t('share.expiredTitle')}
-            mode="share"
-          />
-          <div className={styles.endState}>
-            <Notice tone={phase === 'deleted' ? 'success' : 'info'} role="status">
-              <p>{phase === 'deleted' ? t('share.deletedBody') : t('share.expiredBody')}</p>
-            </Notice>
-            <Button variant="dark" icon={LinkIcon} onClick={() => creator.reset()}>
-              {t('share.shareMore')}
-            </Button>
-          </div>
-        </div>
-      );
-    }
-    const opened = state.accessCount > 0;
-    return (
-      <div>
-        <FlowHeader title={t('share.readyTitle')} lead={t('share.readyLead')} mode="share" />
-        <section className={styles.ready} aria-label={t('share.readyTitle')}>
-          <div className={styles.ticketColumn}>
-            <div className={styles.ticket}>
-              <QrCode value={result.url} label={t('qr.alt', { purpose: t('qr.purposeShare') })} />
-            </div>
-          </div>
-          <div className={styles.infoColumn}>
-            <p
-              className={opened ? `${styles.pill} ${styles.pillOpened}` : styles.pill}
-              role="status"
-            >
-              {opened ? <CheckCircleIcon size={16} /> : <ClockIcon size={16} />}
-              <span>
-                {opened ? t('share.opened', { count: state.accessCount }) : t('share.notOpened')}
-              </span>
-            </p>
-            <ul className={styles.facts}>
-              <li>
-                {t('common.files', { count: result.fileCount })} ·{' '}
-                {formatBytes(result.totalBytes, locale)}
-              </li>
-              <li data-testid="share-expiry">
-                {t('share.expires', {
-                  date: formatDateTime(result.expiresAt, locale),
-                  relative: formatRelative(result.expiresAt, now, locale),
-                })}
-              </li>
-            </ul>
-            <QrActions
-              url={result.url}
-              fileName="preprati-share-qr.png"
-              image={{
-                url: result.url,
-                title: t('qr.shareImageTitle'),
-                subtitle: t('qr.shareImageNote', {
-                  date: formatDateTime(result.expiresAt, locale),
-                  count: result.fileCount,
-                }),
-              }}
-              shareTitle="preprati."
-              shareText={t('qr.shareImageTitle')}
-            />
-            <div className={styles.linkField}>
-              <label htmlFor="share-link" className={styles.linkLabel}>
-                {t('qr.linkLabel')}
-              </label>
-              <input
-                id="share-link"
-                className={styles.linkInput}
-                value={result.url}
-                readOnly
-                onFocus={(event) => event.currentTarget.select()}
-                data-testid="share-link"
-              />
-            </div>
-            <Notice tone="secure" icon={LockIcon}>
-              <p>{t('share.bearerWarning')}</p>
-            </Notice>
-            <div className={styles.readyActions}>
-              <Button
-                variant="danger"
-                icon={TrashIcon}
-                onClick={() => setConfirmDelete(true)}
-                loading={phase === 'deleting'}
-              >
-                {phase === 'deleting' ? t('share.deleting') : t('share.deleteShare')}
-              </Button>
-              <Button variant="ghost" icon={LinkIcon} onClick={() => creator.reset()}>
-                {t('share.shareMore')}
-              </Button>
-            </div>
-            {state.error === 'delete-failed' ? (
-              <Notice tone="danger" role="alert">
-                <p>{t('errors.shareDeleteFailed')}</p>
-              </Notice>
-            ) : null}
-          </div>
-        </section>
-        <Dialog
-          open={confirmDelete}
-          onClose={() => setConfirmDelete(false)}
-          title={t('share.deleteConfirmTitle')}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="danger-solid"
-                icon={TrashIcon}
-                data-autofocus
-                onClick={() => {
-                  setConfirmDelete(false);
-                  void creator.deleteShare();
-                }}
-              >
-                {t('share.deleteConfirmAction')}
-              </Button>
-            </>
-          }
-        >
-          <p>{t('share.deleteConfirmBody')}</p>
-        </Dialog>
-      </div>
-    );
-  }
+  const progress = state.progress;
+  const fraction =
+    progress && progress.totalBytes > 0
+      ? progress.uploadedBytes / progress.totalBytes
+      : phase === 'finalizing'
+        ? 1
+        : 0;
+  const uploadTitle =
+    phase === 'encrypting'
+      ? t('share.encrypting')
+      : phase === 'finalizing'
+        ? t('share.finalizing')
+        : t('share.uploading');
 
-  /* --------------------------------- Upload ---------------------------------- */
-  if (uploading) {
-    const progress = state.progress;
-    const fraction =
-      progress && progress.totalBytes > 0
-        ? progress.uploadedBytes / progress.totalBytes
-        : phase === 'finalizing'
-          ? 1
-          : 0;
-    const title =
-      phase === 'encrypting'
-        ? t('share.encrypting')
-        : phase === 'finalizing'
-          ? t('share.finalizing')
-          : t('share.uploading');
-    return (
-      <div>
-        <FlowHeader title={t('share.title')} mode="share" />
-        <section className={styles.uploadPanel} aria-live="polite">
-          <div className={styles.uploadHead}>
-            <p className={styles.uploadTitle}>
-              <LockIcon size={20} />
-              <span>{title}</span>
-            </p>
-            <p className={styles.uploadPercent} aria-hidden="true">
-              {formatPercent(fraction, locale)}
-            </p>
-          </div>
-          <ProgressBar
-            value={fraction}
-            label={title}
-            valueText={formatPercent(fraction, locale)}
-            showPlane
-          />
-          <p className={styles.uploadMetrics}>
-            <span>
-              {t('share.uploadProgress', {
-                done: formatBytes(progress?.uploadedBytes ?? 0, locale),
-                total: formatBytes(progress?.totalBytes ?? state.totalBytes, locale),
-              })}
-            </span>
-            {progress?.bytesPerSecond && progress.etaSeconds !== null ? (
-              <span>
-                {t('quick.speed', {
-                  speed: formatSpeed(progress.bytesPerSecond, locale),
-                  eta: formatDuration(progress.etaSeconds, locale),
-                })}
-              </span>
-            ) : null}
-          </p>
-          <div>
-            <Button
-              variant="ghost"
-              onClick={() => creator.cancelUpload()}
-              disabled={phase === 'finalizing'}
-            >
-              {t('share.cancelUpload')}
-            </Button>
-          </div>
-        </section>
-      </div>
-    );
-  }
+  // From this device to preprati., where it waits for whoever has the link.
+  const flight: Flight = {
+    tone: 'link',
+    here: 'from',
+    from: { name: deviceLabel(), present: true },
+    to: { name: t('flight.anyone'), present: false },
+    position: ready ? 0.5 : uploading ? fraction / 2 : 0,
+    line: over ? 'broken' : 'open',
+    kept: !over,
+    progress: uploading
+      ? { label: uploadTitle, value: fraction, valueText: formatPercent(fraction, locale) }
+      : null,
+  };
 
-  /* -------------------------------- Selecting -------------------------------- */
   const errorMessage = state.error ? creatorErrorMessage(state.error, limits, locale) : null;
   const expiryPreview = formatDateTime(now + limits.ttlSeconds * 1000, locale);
   const secure = isSecureContextAvailable();
 
-  return (
-    <div>
-      <FlowHeader title={t('share.title')} lead={t('share.lead')} mode="share" />
-      <div className={styles.workspace}>
-        <SelectedFilesPane
-          title={t('quick.yourFiles')}
-          files={state.files}
-          onAdd={(files) => creator.addFiles(files)}
-          onRemove={(id) => creator.removeFile(id)}
-          locked={!editable}
-          maxFileBytes={limits.maxFileBytes}
-        >
-          <p className={styles.limits}>
-            {t('share.limits', {
-              files: t('common.files', { count: limits.maxFiles }),
-              size: formatBytes(limits.maxPackageBytes, locale),
-              ttl,
-            })}
-          </p>
-        </SelectedFilesPane>
+  const title = over
+    ? phase === 'deleted'
+      ? t('share.deletedTitle')
+      : t('share.expiredTitle')
+    : ready
+      ? t('share.readyTitle')
+      : t('share.title');
+  const lead = ready ? t('share.readyLead') : editable ? t('share.lead') : undefined;
 
-        <section className={styles.laterPanel}>
-          <div className={styles.laterHead}>
-            <span className={styles.laterIcon} aria-hidden="true">
-              <LockIcon size={22} />
-            </span>
-            <h2 className={styles.laterTitle}>{t('share.noticeTitle')}</h2>
+  function renderPanel(): { key: string; node: ReactNode } {
+    if (!creator || !state) return { key: 'none', node: null };
+
+    if (over) {
+      return {
+        key: 'over',
+        node: (
+          <div className={styles.endState}>
+            <p className={styles.endText} role="status">
+              {phase === 'deleted' ? t('share.deletedBody') : t('share.expiredBody')}
+            </p>
+            <Button variant="dark" icon={LinkIcon} onClick={() => creator.reset()}>
+              {t('share.shareMore')}
+            </Button>
           </div>
-          <p className={styles.laterBody}>{t('share.noticeBody')}</p>
+        ),
+      };
+    }
+
+    if (ready && result) {
+      const opened = state.accessCount > 0;
+      return {
+        key: 'ready',
+        node: (
+          <div className={styles.ready}>
+            <div className={styles.ticket}>
+              <QrCode value={result.url} label={t('qr.alt', { purpose: t('qr.purposeShare') })} />
+            </div>
+            <div className={styles.infoColumn}>
+              <div className={styles.summary}>
+                <ul className={styles.facts}>
+                  <li>
+                    {t('common.files', { count: result.fileCount })} ·{' '}
+                    {formatBytes(result.totalBytes, locale)}
+                  </li>
+                  <li data-testid="share-expiry">
+                    {t('share.expires', {
+                      date: formatDateTime(result.expiresAt, locale),
+                      relative: formatRelative(result.expiresAt, now, locale),
+                    })}
+                  </li>
+                </ul>
+                <p
+                  className={opened ? `${styles.opened} ${styles.isOpened}` : styles.opened}
+                  role="status"
+                >
+                  {opened ? <CheckCircleIcon size={18} /> : <ClockIcon size={18} />}
+                  <span>
+                    {opened
+                      ? t('share.opened', { count: state.accessCount })
+                      : t('share.notOpened')}
+                  </span>
+                </p>
+              </div>
+              <QrActions
+                url={result.url}
+                fileName="preprati-share-qr.png"
+                image={{
+                  url: result.url,
+                  title: t('qr.shareImageTitle'),
+                  subtitle: t('qr.shareImageNote', {
+                    date: formatDateTime(result.expiresAt, locale),
+                    count: result.fileCount,
+                  }),
+                }}
+                shareTitle="preprati."
+                shareText={t('qr.shareImageTitle')}
+              />
+              <div className={styles.linkField}>
+                <label htmlFor="share-link" className={styles.linkLabel}>
+                  {t('qr.linkLabel')}
+                </label>
+                <input
+                  id="share-link"
+                  className={styles.linkInput}
+                  value={result.url}
+                  readOnly
+                  onFocus={(event) => event.currentTarget.select()}
+                  data-testid="share-link"
+                />
+              </div>
+              <Notice tone="secure" icon={LockIcon}>
+                <p>{t('share.bearerWarning')}</p>
+              </Notice>
+              <div className={styles.readyActions}>
+                <Button
+                  variant="danger"
+                  icon={TrashIcon}
+                  onClick={() => setConfirmDelete(true)}
+                  loading={phase === 'deleting'}
+                >
+                  {phase === 'deleting' ? t('share.deleting') : t('share.deleteShare')}
+                </Button>
+                <Button variant="ghost" icon={LinkIcon} onClick={() => creator.reset()}>
+                  {t('share.shareMore')}
+                </Button>
+              </div>
+              {state.error === 'delete-failed' ? (
+                <Notice tone="danger" role="alert">
+                  <p>{t('errors.shareDeleteFailed')}</p>
+                </Notice>
+              ) : null}
+            </div>
+          </div>
+        ),
+      };
+    }
+
+    if (uploading) {
+      return {
+        key: 'upload',
+        node: (
+          <div className={styles.upload} aria-live="polite">
+            <div className={styles.uploadHead}>
+              <p className={styles.uploadTitle}>{uploadTitle}</p>
+              <p className={styles.uploadPercent} aria-hidden="true">
+                {formatPercent(fraction, locale)}
+              </p>
+            </div>
+            <p className={styles.uploadMetrics}>
+              <span>
+                {t('share.uploadProgress', {
+                  done: formatBytes(progress?.uploadedBytes ?? 0, locale),
+                  total: formatBytes(progress?.totalBytes ?? state.totalBytes, locale),
+                })}
+              </span>
+              {progress?.bytesPerSecond && progress.etaSeconds !== null ? (
+                <span>
+                  {t('quick.speed', {
+                    speed: formatSpeed(progress.bytesPerSecond, locale),
+                    eta: formatDuration(progress.etaSeconds, locale),
+                  })}
+                </span>
+              ) : null}
+            </p>
+            <div>
+              <Button
+                variant="ghost"
+                onClick={() => creator.cancelUpload()}
+                disabled={phase === 'finalizing'}
+              >
+                {t('share.cancelUpload')}
+              </Button>
+            </div>
+          </div>
+        ),
+      };
+    }
+
+    return {
+      key: 'select',
+      node: (
+        <div className={styles.later}>
+          <div>
+            <h2 className={styles.laterTitle}>{t('share.noticeTitle')}</h2>
+            <p className={styles.laterBody}>{t('share.noticeBody')}</p>
+          </div>
           {!secure ? (
             <Notice tone="warning" role="alert">
               <p>{t('errors.unsupportedSecure')}</p>
@@ -374,7 +341,7 @@ function ShareCreatorView({
             </Notice>
           ) : null}
           <Button
-            variant="dark"
+            variant="primary"
             size="lg"
             icon={LinkIcon}
             onClick={() => creator.requestConfirmation()}
@@ -383,10 +350,44 @@ function ShareCreatorView({
           >
             {phase === 'failed' ? t('common.retry') : t('share.continue')}
           </Button>
-        </section>
+        </div>
+      ),
+    };
+  }
+
+  const panel = renderPanel();
+
+  return (
+    <div>
+      <FlowHeader title={title} lead={lead} />
+      <div className={editable ? styles.workspace : styles.solo}>
+        {editable ? (
+          <SelectedFilesPane
+            key="files"
+            title={t('quick.yourFiles')}
+            files={state.files}
+            onAdd={(files) => creator.addFiles(files)}
+            onRemove={(id) => creator.removeFile(id)}
+            locked={!editable}
+            maxFileBytes={limits.maxFileBytes}
+          >
+            <p className={styles.limits}>
+              {t('share.limits', {
+                files: t('common.files', { count: limits.maxFiles }),
+                size: formatBytes(limits.maxPackageBytes, locale),
+                ttl,
+              })}
+            </p>
+          </SelectedFilesPane>
+        ) : null}
+
+        {/* One panel throughout, so the plane flies on instead of starting over. */}
+        <LivePanel key="panel" stateKey={panel.key} flight={flight}>
+          {panel.node}
+        </LivePanel>
       </div>
 
-      <OwnedSharesList />
+      {editable ? <OwnedSharesList /> : null}
 
       <Dialog
         open={phase === 'awaiting-confirmation'}
@@ -420,6 +421,32 @@ function ShareCreatorView({
         </p>
         <p>{t('share.confirmBearer')}</p>
         <p>{t('share.confirmServer')}</p>
+      </Dialog>
+
+      <Dialog
+        open={ready && confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        title={t('share.deleteConfirmTitle')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger-solid"
+              icon={TrashIcon}
+              data-autofocus
+              onClick={() => {
+                setConfirmDelete(false);
+                void creator.deleteShare();
+              }}
+            >
+              {t('share.deleteConfirmAction')}
+            </Button>
+          </>
+        }
+      >
+        <p>{t('share.deleteConfirmBody')}</p>
       </Dialog>
     </div>
   );

@@ -1,10 +1,12 @@
 /**
- * Building blocks for the Quick Transfer screens. They render on the
- * charcoal "live" surface that marks this mode throughout the app.
+ * Building blocks for the Quick Transfer screens. They render in the live
+ * panel: the flight path on top, coloured by which way the files go, and the
+ * current state underneath.
  */
 import { downloadZip } from 'client-zip';
-import { AnimatePresence, m } from 'motion/react';
+import { m } from 'motion/react';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { FlightPath, type Flight } from '../../brand/FlightPath';
 import { formatPairingCode } from '../../../shared/constants';
 import type { TransferRole } from '../../../shared/signaling';
 import { useNow } from '../../app/hooks';
@@ -14,7 +16,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ClockIcon,
-  ConnectionIcon,
   DownloadIcon,
   ErrorIcon,
   QrIcon,
@@ -41,47 +42,51 @@ import { QrActions } from '../../ui/QrActions';
 import { QrCode } from '../../ui/QrCode';
 import { Spinner } from '../../ui/Spinner';
 import type { QuickErrorView } from './errors';
+import { copyFraction, isCopyMoving, transferFraction } from './flight';
 import styles from './panels.module.css';
 
 const ease = [0.16, 1, 0.3, 1] as const;
 
 /**
- * Charcoal container for everything "live". Children cross-fade when
- * `stateKey` changes. How the files travel (`route`) and whether a failed
- * attempt is being recovered from are never shown; they are exposed as
- * `data-route` / `data-recovering` for diagnostics and tests.
+ * The panel for everything live. The flight path stays put while the state
+ * below it changes, fading in whenever `stateKey` does. The old state leaves
+ * at once: the next one (and its buttons) must never wait on an animation. How the files travel (`route`)
+ * and whether a failed attempt is being recovered from are never shown; they
+ * are exposed as `data-route` / `data-recovering` for diagnostics and tests.
  */
 export function LivePanel({
   stateKey,
   children,
-  className,
+  flight,
   route,
   recovering,
 }: {
   stateKey: string;
   children: ReactNode;
-  className?: string;
+  /** Where the files are; left out until it is known which way they go. */
+  flight?: Flight;
   route?: string | null;
   recovering?: boolean;
 }) {
+  const [firstKey] = useState(stateKey);
   return (
     <section
-      className={className ? `${styles.live} ${className}` : styles.live}
+      className={styles.live}
       data-route={route ?? undefined}
       data-recovering={recovering ? 'true' : undefined}
     >
-      <AnimatePresence mode="wait" initial={false}>
+      {flight ? <FlightPath flight={flight} /> : null}
+      <div className={styles.body}>
         <m.div
           key={stateKey}
           className={styles.liveInner}
-          initial={{ opacity: 0, y: 8 }}
+          initial={stateKey === firstKey ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
           transition={{ duration: 0.24, ease }}
         >
           {children}
         </m.div>
-      </AnimatePresence>
+      </div>
     </section>
   );
 }
@@ -102,9 +107,11 @@ export function StatusBlock({
   return (
     <div className={styles.status}>
       <div className={styles.statusHead} role="status">
-        <span className={styles.statusIcon} aria-hidden="true">
-          {busy ? <Spinner size={22} /> : icon}
-        </span>
+        {busy || icon ? (
+          <span className={styles.statusIcon} aria-hidden="true">
+            {busy ? <Spinner size={22} /> : icon}
+          </span>
+        ) : null}
         <div>
           <p className={styles.statusTitle}>{title}</p>
           {detail ? <p className={styles.statusDetail}>{detail}</p> : null}
@@ -115,7 +122,7 @@ export function StatusBlock({
   );
 }
 
-/** Dashed outline where the QR code will appear once a session exists. */
+/** Where the QR code will appear once a session exists. */
 export function GhostTicket() {
   return (
     <div className={styles.ghost} aria-hidden="true">
@@ -157,12 +164,14 @@ export function PairingTicket({
 
   return (
     <div className={styles.pairing}>
-      {status}
-      {reopened ? (
-        <p className={`${styles.note} ${styles.reopened}`} role="status">
-          {t('quick.reopened')}
-        </p>
-      ) : null}
+      <div className={styles.pairingStatus}>
+        {status}
+        {reopened ? (
+          <p className={`${styles.note} ${styles.reopened}`} role="status">
+            {t('quick.reopened')}
+          </p>
+        ) : null}
+      </div>
       <div className={styles.ticket}>
         <QrCode value={session.link} label={t('qr.alt', { purpose: t('qr.purposeSession') })} />
       </div>
@@ -185,22 +194,24 @@ export function PairingTicket({
       <p className={styles.help}>
         {showCode ? t('quick.codeHelp', { host }) : t('quick.linkHelp')}
       </p>
-      <QrActions
-        url={session.link}
-        fileName="preprati-session-qr.png"
-        image={{
-          url: session.link,
-          title:
-            hostRole === 'receiver' ? t('qr.sessionImageTitleSend') : t('qr.sessionImageTitle'),
-          subtitle: imageNote ?? t('qr.sessionImageNote'),
-        }}
-        shareTitle="preprati."
-        shareText={
-          hostRole === 'receiver' ? t('qr.sessionImageTitleSend') : t('qr.sessionImageTitle')
-        }
-        linkNote={linkNote ?? t('quick.linkNote')}
-      />
-      <p className={styles.note}>{keepOpenNote ?? t('quick.keepOpen')}</p>
+      <div className={styles.actions}>
+        <QrActions
+          url={session.link}
+          fileName="preprati-session-qr.png"
+          image={{
+            url: session.link,
+            title:
+              hostRole === 'receiver' ? t('qr.sessionImageTitleSend') : t('qr.sessionImageTitle'),
+            subtitle: imageNote ?? t('qr.sessionImageNote'),
+          }}
+          shareTitle="preprati."
+          shareText={
+            hostRole === 'receiver' ? t('qr.sessionImageTitleSend') : t('qr.sessionImageTitle')
+          }
+          linkNote={linkNote ?? t('quick.linkNote')}
+        />
+      </div>
+      <p className={`${styles.note} ${styles.closing}`}>{keepOpenNote ?? t('quick.keepOpen')}</p>
     </div>
   );
 }
@@ -214,10 +225,13 @@ export function StoredCopyStatus({
   copy,
   fileCount,
   onDelete,
+  bar = true,
 }: {
   copy: StoredCopyState;
   fileCount: number;
   onDelete: () => void;
+  /** Off when the flight path above already shows the progress. */
+  bar?: boolean;
 }) {
   const { t, locale } = useI18n();
   if (copy.phase === 'ready' && copy.expiresAt) {
@@ -231,7 +245,7 @@ export function StoredCopyStatus({
             animate={{ scale: 1, opacity: 1 }}
             transition={{ type: 'spring', stiffness: 380, damping: 18 }}
           >
-            <CheckCircleIcon size={24} />
+            <CheckCircleIcon size={26} />
           </m.span>
           <div>
             <p className={styles.statusTitle}>{t('quick.copyReady', { count: fileCount })}</p>
@@ -246,10 +260,8 @@ export function StoredCopyStatus({
       </div>
     );
   }
-  if (copy.phase === 'creating' || copy.phase === 'uploading' || copy.phase === 'finalizing') {
-    const fraction = copy.totalBytes === 0 ? 1 : copy.uploadedBytes / copy.totalBytes;
-    // 100 % only once the server has verified everything.
-    const shown = copy.phase === 'finalizing' ? fraction : Math.min(fraction, 0.99);
+  if (isCopyMoving(copy)) {
+    const shown = copyFraction(copy);
     const percent = formatPercent(shown, locale);
     return (
       <div className={styles.copy} role="status" data-testid="copy-status">
@@ -259,13 +271,14 @@ export function StoredCopyStatus({
             {percent}
           </p>
         </div>
-        <ProgressBar
-          value={shown}
-          label={t('quick.copySending', { count: fileCount })}
-          valueText={percent}
-          tone="inverse"
-          size="sm"
-        />
+        {bar ? (
+          <ProgressBar
+            value={shown}
+            label={t('quick.copySending', { count: fileCount })}
+            valueText={percent}
+            size="sm"
+          />
+        ) : null}
         <p className={styles.metrics}>
           <span>
             {t('quick.progress', {
@@ -304,9 +317,6 @@ export function ApprovalPrompt({
   return (
     <div className={styles.status}>
       <div className={styles.statusHead}>
-        <span className={styles.statusIcon} aria-hidden="true">
-          <ConnectionIcon size={22} />
-        </span>
         <div role="alert">
           <p className={styles.statusTitle}>{t('quick.approvalTitle')}</p>
           <p className={styles.statusDetail}>{t('quick.approvalBody', { device })}</p>
@@ -416,19 +426,17 @@ export function TransferProgress({
   rate,
   device,
   onCancel,
+  bar = true,
 }: {
   transfer: TransferSnapshot;
   rate: RateEstimate | null;
   device: string;
   onCancel: () => void;
+  /** Off when the flight path above already shows the progress. */
+  bar?: boolean;
 }) {
   const { t, locale } = useI18n();
-  // Relay mode moves the files in two legs (stored, then downloaded). They show as one
-  // progress — the first half is the files reaching storage, the second the other device
-  // getting them — so the bar never starts over.
-  const leg = transfer.totalBytes === 0 ? 1 : transfer.transferredBytes / transfer.totalBytes;
-  const fraction =
-    transfer.stage === 'upload' ? leg / 2 : transfer.stage === 'download' ? 0.5 + leg / 2 : leg;
+  const fraction = transferFraction(transfer);
   const total = formatBytes(transfer.totalBytes, locale);
   const done = formatBytes(transfer.totalBytes * fraction, locale);
   const percent = formatPercent(fraction, locale);
@@ -445,13 +453,14 @@ export function TransferProgress({
           {percent}
         </p>
       </div>
-      <ProgressBar
-        value={fraction}
-        label={t('quick.transferring')}
-        valueText={`${percent} — ${t('quick.progress', { done, total })}`}
-        tone="inverse"
-        showPlane
-      />
+      {bar ? (
+        <ProgressBar
+          value={fraction}
+          label={t('quick.transferring')}
+          valueText={`${percent} — ${t('quick.progress', { done, total })}`}
+          showPlane
+        />
+      ) : null}
       <p className={styles.metrics}>
         <span>{t('quick.progress', { done, total })}</span>
         {showRate && rate?.bytesPerSecond && rate.etaSeconds !== null ? (
@@ -468,7 +477,6 @@ export function TransferProgress({
           {transfer.files.map((file) => (
             <FileRow
               key={file.index}
-              tone="dark"
               name={file.name}
               type={file.type}
               meta={`${formatBytes(file.size, locale)} · ${formatPercent(file.size ? file.transferredBytes / file.size : file.done ? 1 : 0, locale)}`}
@@ -505,9 +513,6 @@ export function IncomingOffer({
   return (
     <div className={styles.status}>
       <div className={styles.statusHead}>
-        <span className={styles.statusIcon} aria-hidden="true">
-          <DownloadIcon size={22} />
-        </span>
         <div role="alert">
           <p className={styles.statusTitle}>{t('quick.incomingTitle')}</p>
           <p className={styles.statusDetail}>
@@ -524,7 +529,6 @@ export function IncomingOffer({
           {transfer.files.map((file) => (
             <FileRow
               key={file.index}
-              tone="dark"
               name={file.name}
               type={file.type}
               meta={formatBytes(file.size, locale)}
@@ -555,7 +559,7 @@ export function TransferDone({ title, children }: { title: string; children?: Re
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 380, damping: 18 }}
         >
-          <CheckCircleIcon size={24} />
+          <CheckCircleIcon size={26} />
         </m.span>
         <p className={styles.statusTitle}>{title}</p>
       </div>
@@ -583,7 +587,7 @@ export function QuickError({
     <div className={styles.status}>
       <div className={styles.statusHead} role="alert">
         <span className={`${styles.statusIcon} ${styles.danger}`} aria-hidden="true">
-          <ErrorIcon size={22} />
+          <ErrorIcon size={26} />
         </span>
         <div>
           <p className={styles.statusTitle}>{t(view.title)}</p>
@@ -609,11 +613,9 @@ type Saved = Exclude<SaveOutcome, 'cancelled'>;
  */
 export function ReceivedFilesList({
   files,
-  tone = 'light',
   inAppBrowser = false,
 }: {
   files: ReceivedFile[];
-  tone?: 'light' | 'dark';
   inAppBrowser?: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -674,7 +676,7 @@ export function ReceivedFilesList({
         <h2 className={styles.receivedTitle}>{t('quick.receivedFiles')}</h2>
         {files.length > 1 ? (
           <Button
-            variant={tone === 'dark' ? 'inverse' : 'dark'}
+            variant={files.every((file) => saved.has(keyOf(file))) ? 'ghost' : 'primary'}
             size="sm"
             icon={DownloadIcon}
             loading={zip.preparing}
@@ -688,13 +690,12 @@ export function ReceivedFilesList({
           </Button>
         ) : null}
       </div>
-      <FileListFrame label={t('quick.receivedFiles')}>
+      <FileListFrame label={t('quick.receivedFiles')} saves>
         {files.map((file, i) => {
           const outcome = saved.get(keyOf(file));
           return (
             <FileRow
               key={keyOf(file)}
-              tone={tone}
               name={file.name}
               type={file.type}
               meta={formatBytes(file.size, locale)}
@@ -704,7 +705,8 @@ export function ReceivedFilesList({
                     <Thumbnail blob={file.blob} type={file.type} />
                   ) : null}
                   <Button
-                    variant={outcome ? 'ghost' : 'primary'}
+                    // One filled action per list: "Save all" leads when there are several.
+                    variant={outcome || files.length > 1 ? 'ghost' : 'primary'}
                     size="sm"
                     icon={outcome === 'shared' ? CheckIcon : DownloadIcon}
                     onClick={() => save(file, names[i]!)}

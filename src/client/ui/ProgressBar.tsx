@@ -18,7 +18,7 @@ export function ProgressBar({
   label: string;
   valueText?: string;
   showPlane?: boolean;
-  tone?: 'accent' | 'success' | 'neutral' | 'inverse';
+  tone?: 'accent' | 'success' | 'neutral';
   size?: 'sm' | 'md';
 }) {
   const clamped = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;

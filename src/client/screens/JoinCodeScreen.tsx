@@ -28,7 +28,7 @@ export default function JoinCodeScreen() {
 
   return (
     <div className={styles.single}>
-      <FlowHeader title={t('join.title')} lead={t('join.lead')} mode="quick" />
+      <FlowHeader title={t('join.title')} lead={t('join.lead')} />
       <form className={styles.codeCard} onSubmit={submit} noValidate>
         <label htmlFor={inputId} className="visually-hidden">
           {t('home.quick.codeLabel')}

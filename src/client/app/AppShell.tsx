@@ -1,24 +1,27 @@
-import type { ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { Logo } from '../brand/Logo';
 import { NoteaAttribution } from '../brand/NoteaAttribution';
-import { MoonIcon, SunIcon } from '../icons';
-import { LOCALES, useI18n } from '../i18n';
+import { SettingsDialog } from '../features/settings/SettingsDialog';
+import { SettingsIcon } from '../icons';
+import { useI18n } from '../i18n';
 import { useConfig } from './config';
 import { useTheme } from './theme';
 import styles from './AppShell.module.css';
 
 export function AppShell({ children, introActive }: { children: ReactNode; introActive: boolean }) {
-  const { t, locale, setLocale } = useI18n();
-  const { theme, toggle } = useTheme();
+  const { t } = useI18n();
+  const { theme } = useTheme();
   const { config } = useConfig();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   return (
     <div className={styles.app}>
       <a href="#main" className={styles.skip}>
         {t('common.skipToContent')}
       </a>
-      <header className={styles.header}>
+      <header className={`container ${styles.header}`}>
         <Link
           href="/"
           className={styles.home}
@@ -32,39 +35,27 @@ export function AppShell({ children, introActive }: { children: ReactNode; intro
             <Logo layoutId="brand-lockup" />
           )}
         </Link>
-        <div className={styles.controls}>
-          <div className={styles.locales} role="group" aria-label={t('common.language')}>
-            {LOCALES.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className={styles.locale}
-                aria-pressed={locale === option.id}
-                lang={option.id}
-                title={option.name}
-                onClick={() => setLocale(option.id)}
-              >
-                <span aria-hidden="true">{option.label}</span>
-                <span className="visually-hidden">{option.name}</span>
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className={styles.theme}
-            onClick={toggle}
-            aria-label={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
-          >
-            {theme === 'dark' ? <SunIcon size={20} /> : <MoonIcon size={20} />}
-          </button>
-        </div>
+        <button
+          type="button"
+          className={styles.settings}
+          aria-haspopup="dialog"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <SettingsIcon size={20} />
+          <span>{t('settings.title')}</span>
+        </button>
       </header>
       <main id="main" className={styles.main} tabIndex={-1}>
         {children}
       </main>
       <footer className={styles.footer}>
-        <NoteaAttribution url={config?.attribution.url ?? null} theme={theme} />
+        <div className="container">
+          <div className={styles.attribution}>
+            <NoteaAttribution url={config?.attribution.url ?? null} theme={theme} />
+          </div>
+        </div>
       </footer>
+      <SettingsDialog open={settingsOpen} onClose={closeSettings} />
     </div>
   );
 }

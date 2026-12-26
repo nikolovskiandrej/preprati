@@ -26,6 +26,7 @@ import { useLeaveWarning, useLocationHash, useOwnedStore } from '../app/hooks';
 import { FlowHeader } from '../features/common/FlowHeader';
 import { InAppBrowserGate, useInAppBrowserGate } from '../features/common/InAppBrowserGate';
 import { describeQuickError } from '../features/quick/errors';
+import { quickFlight } from '../features/quick/flight';
 import {
   ConnectingStatus,
   IncomingOffer,
@@ -40,7 +41,7 @@ import {
 import { useSessionWakeLock } from '../features/quick/wakeLock';
 import { SelectedFilesPane } from '../features/common/SelectedFilesPane';
 import { useI18n } from '../i18n';
-import { DownloadIcon, ErrorIcon, LinkIcon, RetryIcon, SendIcon } from '../icons';
+import { ErrorIcon, LinkIcon, RetryIcon, SendIcon } from '../icons';
 import { localFileId, type SelectedFile } from '../lib/files';
 import { handOffFiles } from '../lib/handoff';
 import { getShareInfo } from '../share/api';
@@ -71,7 +72,7 @@ export function parseJoinToken(token: string): JoinTarget | null {
 }
 
 export default function JoinScreen({ params }: { params: { token: string } }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [, navigate] = useLocation();
   const target = useMemo(() => parseJoinToken(params.token), [params.token]);
   const [session, state] = useOwnedStore<QuickState, QuickSession>(
@@ -136,10 +137,10 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
   if (!target) {
     return (
       <div className={styles.single}>
-        <FlowHeader title={t('quick.joinTitle')} mode="quick" />
+        <FlowHeader title={t('quick.joinTitle')} />
         <LivePanel stateKey="invalid">
           <StatusBlock
-            icon={<ErrorIcon size={22} />}
+            icon={<ErrorIcon size={26} />}
             title={t('errors.titles.session')}
             detail={t('quick.invalidLink')}
           >
@@ -154,13 +155,18 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
     );
   }
 
+  // Which way the files go is known once the host has said; a stored copy says it too.
+  const flightRole = role ?? (stored ? 'receiver' : null);
+  const flight = flightRole
+    ? quickFlight({ state, role: flightRole, t, locale, composing })
+    : undefined;
   const live = renderLive();
 
   function renderLive(): { key: string; node: ReactNode } {
     if (gate.browser && gate.open) {
       return {
         key: 'in-app',
-        node: <InAppBrowserGate browser={gate.browser} onStay={gate.stay} tone="dark" />,
+        node: <InAppBrowserGate browser={gate.browser} onStay={gate.stay} />,
       };
     }
     if (state?.waitingForSlot && phase === 'joining') {
@@ -197,7 +203,7 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
             ) : null}
             {offerLink ? (
               <Button
-                variant={retry ? 'inverse' : 'primary'}
+                variant={retry ? 'dark' : 'primary'}
                 icon={LinkIcon}
                 onClick={() => {
                   handOffFiles(files.map((entry) => entry.file));
@@ -212,10 +218,7 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
                 {t('quick.enterCode')}
               </Button>
             ) : (
-              <Button
-                variant={retry || offerLink ? 'ghost' : 'inverse'}
-                onClick={() => navigate('/')}
-              >
+              <Button variant={retry || offerLink ? 'ghost' : 'dark'} onClick={() => navigate('/')}>
                 {t('common.goHome')}
               </Button>
             )}
@@ -234,7 +237,6 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
     );
     const sendPanel = (
       <StatusBlock
-        icon={<SendIcon size={22} />}
         title={t('quick.connectedTo', { device })}
         detail={t('quick.chooseToSend', { device })}
       >
@@ -246,7 +248,7 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
             onClick={sendNow}
             disabled={files.length === 0}
           >
-            {t('quick.sendNow', { count: files.length })}
+            {files.length > 0 ? t('quick.sendNow', { count: files.length }) : t('home.quick.send')}
           </Button>
         </div>
       </StatusBlock>
@@ -317,6 +319,7 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
               rate={state.rate}
               device={device}
               onCancel={() => session.cancelTransfer()}
+              bar={!flight?.progress}
             />
           ) : null,
         };
@@ -375,10 +378,7 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
         return {
           key: phase,
           node: (
-            <StatusBlock
-              icon={role === 'sender' ? <SendIcon size={22} /> : <DownloadIcon size={22} />}
-              title={title}
-            >
+            <StatusBlock title={title}>
               <div className={styles.liveButtons}>
                 {role === 'sender' ? (
                   <Button
@@ -412,8 +412,13 @@ export default function JoinScreen({ params }: { params: { token: string } }) {
 
   return (
     <div className={styles.single}>
-      <FlowHeader title={t('quick.joinTitle')} mode="quick" />
-      <LivePanel stateKey={live.key} route={state?.route} recovering={state?.recovering}>
+      <FlowHeader title={t('quick.joinTitle')} />
+      <LivePanel
+        stateKey={live.key}
+        flight={flight}
+        route={state?.route}
+        recovering={state?.recovering}
+      >
         {state?.reconnecting ? <ReconnectingNotice /> : null}
         {live.node}
       </LivePanel>

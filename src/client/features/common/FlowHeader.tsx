@@ -4,15 +4,7 @@ import { ArrowLeftIcon } from '../../icons';
 import { useI18n } from '../../i18n';
 import styles from './FlowHeader.module.css';
 
-export function FlowHeader({
-  title,
-  lead,
-  mode,
-}: {
-  title: string;
-  lead?: ReactNode;
-  mode?: 'quick' | 'share';
-}) {
+export function FlowHeader({ title, lead }: { title: string; lead?: ReactNode }) {
   const { t } = useI18n();
   return (
     <div className={styles.header}>
@@ -20,9 +12,7 @@ export function FlowHeader({
         <ArrowLeftIcon size={18} />
         <span>{t('common.home')}</span>
       </Link>
-      <h1 className={styles.title} data-mode={mode}>
-        {title}
-      </h1>
+      <h1 className={styles.title}>{title}</h1>
       {lead ? <p className={styles.lead}>{lead}</p> : null}
     </div>
   );

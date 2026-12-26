@@ -2,8 +2,8 @@
  * Buttons. Variants map to intent, not decoration:
  * - primary: the one main action of a view (tangerine, charcoal label — AA contrast)
  * - dark:    strong secondary action on light surfaces
- * - inverse: strong action on dark (Quick Transfer) surfaces
- * - ghost:   outlined secondary action
+ * - surface: secondary action sitting directly on the ground (white, hairline)
+ * - ghost:   tonal secondary action inside a surface
  * - quiet:   low-emphasis text action
  * - danger:  destructive action (always paired with a confirmation)
  */
@@ -15,7 +15,7 @@ import { Spinner } from './Spinner';
 import styles from './Button.module.css';
 
 export type ButtonVariant =
-  'primary' | 'dark' | 'inverse' | 'ghost' | 'quiet' | 'danger' | 'danger-solid';
+  'primary' | 'dark' | 'surface' | 'ghost' | 'quiet' | 'danger' | 'danger-solid';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 interface CommonProps {

@@ -16,14 +16,19 @@
 .receive {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-6);
+  gap: var(--space-8);
   align-items: start;
 }
 
 @media (min-width: 900px) {
   .receive {
     grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-    gap: var(--space-8);
+    gap: var(--space-12);
+  }
+
+  /* The steps read beside the code, not above it. */
+  .receive > aside:has(> ol) {
+    padding-top: var(--space-5);
   }
 }
 
@@ -34,24 +39,25 @@
   min-width: 0;
 }
 
+/* A real sequence, so it is numbered. */
 .steps {
-  --icon-accent: var(--accent-ink);
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
   counter-reset: step;
 }
 
 .steps li {
   display: grid;
   grid-template-columns: 2rem minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-4);
   align-items: start;
   font-size: var(--text-md);
   color: var(--text-muted);
+  line-height: 1.55;
 }
 
 .steps li::before {
@@ -61,20 +67,24 @@
   place-items: center;
   width: 2rem;
   height: 2rem;
+  margin-top: -0.2rem;
   border-radius: 50%;
-  background: var(--surface-sunken);
-  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   color: var(--text);
-  font-weight: 800;
   font-size: var(--text-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .steps strong {
   color: var(--text);
 }
 
+/* One-column flows sit in the middle of the page. */
 .single {
   max-width: 40rem;
+  margin-inline: auto;
 }
 
 .liveButtons {
@@ -87,41 +97,40 @@
   flex: 1 1 11rem;
 }
 
-.pickerOnDark {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .sideTitle {
   font-size: var(--text-xl);
 }
 
 .liveNote {
   font-size: var(--text-sm);
-  color: var(--quick-muted);
+  color: var(--text-muted);
 }
 
 .below {
-  margin-top: var(--space-6);
+  margin-top: var(--space-8);
 }
 
 .codeCard {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 30rem;
+  padding: var(--space-6) clamp(1.25rem, 0.8rem + 1.8vw, 2rem);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  outline: 1px solid transparent; /* the edge in forced colours */
 }
 
 .codeInput {
   width: 100%;
-  min-height: 64px;
+  min-height: 76px;
   padding: 0 1rem;
-  border: 1.5px solid var(--line-strong);
-  border-radius: var(--radius-input);
-  background: var(--surface);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
   color: var(--text);
-  font-size: 1.75rem;
+  font-size: 2.25rem;
+  text-align: center;
   font-weight: 800;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -133,7 +142,7 @@
   letter-spacing: 0.02em;
   text-transform: none;
   font-weight: 600;
-  color: var(--text-subtle);
+  color: var(--text-muted);
 }
 
 .codeInput[aria-invalid='true'] {
@@ -142,19 +151,8 @@
 
 .fieldError {
   color: var(--danger);
-  font-weight: 600;
+  font-weight: 700;
   font-size: var(--text-sm);
-}
-
-.later {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--quick-line);
-  font-size: var(--text-sm);
-  color: var(--quick-muted);
 }
 
 .noticeActions {

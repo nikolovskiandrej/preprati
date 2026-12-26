@@ -1,4 +1,5 @@
 .list {
+  container: files / inline-size;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -20,24 +21,14 @@
   border-bottom: none;
 }
 
-.dark {
-  --icon-accent: var(--tangerine);
-  border-bottom-color: var(--quick-line);
-}
-
 .icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   background: var(--surface-sunken);
   color: var(--text);
-}
-
-.dark .icon {
-  background: rgba(255, 247, 237, 0.08);
-  color: var(--quick-text);
 }
 
 .text {
@@ -48,35 +39,25 @@
 }
 
 .name {
-  display: flex;
   min-width: 0;
   font-weight: 700;
-  font-size: var(--text-md);
-  line-height: 1.35;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
-.base {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+/* The extension is never split from itself, however the name wraps. */
 .ext {
-  flex: none;
   white-space: nowrap;
 }
 
 .meta {
-  font-size: var(--text-sm);
+  font-size: 0.8125rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dark .meta {
-  color: var(--quick-muted);
 }
 
 .progress {
@@ -87,4 +68,27 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+@media (max-width: 420px) {
+  .row {
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .icon {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* The narrowest phones: keep file names readable, put the button under them. */
+@container files (max-width: 18rem) {
+  .saves .row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .saves .action {
+    grid-column: 2;
+    justify-self: start;
+  }
 }

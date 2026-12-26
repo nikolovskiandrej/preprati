@@ -25,10 +25,13 @@ export function CompactMark({
   size = 32,
   className,
   style,
+  color = 'var(--tangerine)',
 }: {
   size?: number;
   className?: string;
   style?: CSSProperties;
+  /** The mark is tangerine; on a tangerine field it is drawn in ink instead. */
+  color?: string;
 }) {
   return (
     <svg
@@ -42,15 +45,15 @@ export function CompactMark({
     >
       <path
         d={COMPACT_PLANE}
-        fill="var(--tangerine)"
-        stroke="var(--tangerine)"
+        fill={color}
+        stroke={color}
         strokeWidth={COMPACT_PLANE_ROUNDING}
         strokeLinejoin="round"
       />
       <path
         d={COMPACT_TRAIL}
         fill="none"
-        stroke="var(--tangerine)"
+        stroke={color}
         strokeWidth={COMPACT_STROKE}
         strokeLinecap="round"
       />
